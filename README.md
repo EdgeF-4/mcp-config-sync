@@ -1,30 +1,59 @@
 # mcp-config-sync
 
 Keep one canonical MCP server config and generate the client-specific files from
-it. Write your servers down once, then produce a valid config for Claude
-Desktop, VS Code, and other clients without copying JSON by hand.
+it. Write your servers down once, then produce a correct config for Claude
+Desktop, VS Code, Cursor, Windsurf, Zed, and any other client that reads an
+`mcpServers` file, without copying JSON between tools by hand.
 
-> Status: early. The canonical schema, validation, and the Claude Desktop and
-> VS Code converters are in place. More clients are on the roadmap below.
+It also works the other way: import an existing client file back into the
+canonical shape, move a setup straight from one client to another, and merge a
+shared config with your own.
 
 ## Why I built this
 
-I kept the same handful of MCP servers configured in more than one tool. Every
-client wants a slightly different file in a slightly different place, so each
-time I added or rotated a server I edited two or three JSON files and usually got
-one of them wrong. I wanted a single source of truth that I could validate once
-and project out to every client. That is all this does, and it tries to do it
-well: clear errors, no surprises, and no secrets in places they should not be.
+I ran the same handful of MCP servers in more than one tool. Every client wants
+a slightly different file, in a slightly different place, with a slightly
+different shape, so each time I added a server or rotated a token I edited two or
+three JSON files and usually got one of them wrong. The shapes are close enough
+to look the same and different enough to break:
+
+- The top-level key is `mcpServers` in Claude Desktop, Cursor, and Windsurf, but
+  `servers` in VS Code and `context_servers` in Zed.
+- A remote server's address is `url` in most clients but `serverUrl` in Windsurf.
+- VS Code labels every server with an explicit `type`; Claude Desktop has no
+  `type` field at all; Zed needs `"source": "custom"` or it silently ignores the
+  entry.
+- Some clients run remote servers, some run local processes only. A field one
+  client respects (`cwd`) is dropped by another.
+
+So a value copied from one file into another is often subtly wrong, and the tool
+just ignores the broken entry. I wanted a single source of truth I could
+validate once and project out to every client, with a loud warning whenever a
+target cannot represent something rather than a silent drop. That is all this
+does, and it tries to do it well: clear errors, no surprises, and no secrets in
+places they should not be.
 
 ## How it works
 
 You keep one canonical document (`config.json`). It lists every MCP server you
-run. Each client then gets generated from it:
+run. Every client file is generated from it.
 
 ```
-                         +-- claude_desktop_config.json
-config.json  --> sync -->|
-(canonical)              +-- .vscode/mcp.json
+                            +--> claude-desktop   claude_desktop_config.json
+                            +--> vscode           .vscode/mcp.json
+    config.json   --sync--> +--> cursor           .cursor/mcp.json
+    (canonical:             +--> windsurf         ~/.codeium/windsurf/mcp_config.json
+     the one file           +--> zed              settings.json (context_servers)
+     you edit)              +--> generic          mcpServers.json
+```
+
+The same converters run in reverse, so you are never stuck retyping a setup you
+already have:
+
+```
+    existing client file   --import-->   config.json   (adopt what you already run)
+    one client file        --transfer-->  another client file   (via the canonical shape)
+    team.json + personal.json   --merge-->   config.json   (combine sources)
 ```
 
 The canonical document is the only file you edit. The generated files are
@@ -32,16 +61,39 @@ disposable: delete them and run `sync` again.
 
 ## Supported clients
 
-| Client         | Status   | Output file                  |
-| -------------- | -------- | ---------------------------- |
-| Claude Desktop | ready    | `claude_desktop_config.json` |
-| VS Code        | ready    | `mcp.json`                   |
-| Cursor         | planned  |                              |
+| Client         | File                         | Top-level key     | Remote field | Runs remote servers | Keeps `cwd` |
+| -------------- | ---------------------------- | ----------------- | ------------ | ------------------- | ----------- |
+| Claude Desktop | `claude_desktop_config.json` | `mcpServers`      | none         | no                  | no          |
+| VS Code        | `mcp.json`                   | `servers`         | `url`        | yes (http, sse)     | yes         |
+| Cursor         | `mcp.json`                   | `mcpServers`      | `url`        | yes (http, sse)     | no          |
+| Windsurf       | `mcp_config.json`            | `mcpServers`      | `serverUrl`  | yes (http, sse)     | no          |
+| Zed            | `settings.json`              | `context_servers` | none         | no                  | no          |
+| Generic        | `mcpServers.json`            | `mcpServers`      | `url`        | yes (http, sse)     | yes         |
 
-Claude Desktop and VS Code were chosen first because they sit at the two ends of
-the format range. Claude Desktop runs local servers only and has no `type`
-field; VS Code names every transport with an explicit `type` and supports remote
-servers. Covering both exercises the whole conversion surface.
+Every column in that table is a place a hand-copied value goes wrong. The
+generic target keeps every field, including the transport `type` and `cwd`, so
+it round-trips through this tool without loss and is a safe thing to hand to a
+client not listed above.
+
+## Why this beats editing each file by hand
+
+- **Validate once.** A typo, an unknown field, a remote server with no URL, or a
+  `type` that is not one of `stdio`, `http`, `sse` is reported with the exact
+  path to the problem (for example `servers.filesystem.command`) before any
+  client file is written.
+- **No silent drops.** When a target cannot represent a server (Claude Desktop
+  and Zed run local servers only) or a field (Cursor and Windsurf have no working
+  directory), it is skipped or dropped with a warning that names what was lost,
+  instead of vanishing quietly the way a hand edit does.
+- **One place for tokens.** Your tokens live in the single canonical file, not
+  scattered across four client files you then have to keep in sync and remember
+  to keep private.
+- **Adopt and move setups.** `import` pulls an existing client file into the
+  canonical shape, and `transfer` moves a setup from one client to another in a
+  single step. Switching editors does not mean retyping your servers.
+- **Combine sources.** `merge` turns a shared team config plus your personal one
+  into a single canonical file, and stops you if both define the same server name
+  with different values.
 
 ## The canonical config
 
@@ -87,7 +139,8 @@ pip install -e .
 ```
 
 That installs the `mcp-config-sync` command. If you would rather not install,
-run it as a module from the repo root with `python -m mcp_config_sync ...`.
+run it as a module from the repo root with `python -m mcp_config_sync ...`. There
+are no runtime dependencies; it is the standard library only.
 
 ## Quick start
 
@@ -103,14 +156,101 @@ mcp-config-sync sync --out-dir dist            # write every client's config
 
 ## Commands
 
-- `validate` reads the canonical config and reports every problem it finds, with
-  a dotted path to each one (for example `servers.filesystem.command`).
-- `convert --client <id>` prints one client's config, or writes it with `--out`.
-- `sync` writes every client's config under `--out-dir` (default `dist`), one
-  folder per client.
-- `list-clients` lists the registered clients and where each expects its file.
+All commands that read the canonical file take `--config` (default
+`config.json`).
 
-All of them take `--config` (default `config.json`).
+### validate
+
+Read the canonical config and report every problem it finds at once, each with a
+dotted path to the exact spot.
+
+```bash
+mcp-config-sync validate
+mcp-config-sync validate --config config.json
+```
+
+```
+config.json is not valid:
+  servers.filesystem.command: missing required field for a stdio server
+  servers.company-api.url: must start with http:// or https://
+```
+
+### convert
+
+Generate one client's config. Prints to standard output, or writes a file with
+`--out`. Anything the client cannot represent is reported as a warning.
+
+```bash
+mcp-config-sync convert --client claude-desktop
+mcp-config-sync convert --client vscode --out .vscode/mcp.json
+```
+
+### sync
+
+Write every client's config under `--out-dir` (default `dist`), one folder per
+client. Pass `--client` one or more times to limit which ones.
+
+```bash
+mcp-config-sync sync --out-dir dist
+mcp-config-sync sync --client cursor --client zed --out-dir dist
+```
+
+```
+wrote dist/claude-desktop/claude_desktop_config.json
+wrote dist/cursor/mcp.json
+wrote dist/generic/mcpServers.json
+wrote dist/vscode/mcp.json
+wrote dist/windsurf/mcp_config.json
+wrote dist/zed/settings.json
+```
+
+### import
+
+Read a client's own file back into the canonical shape, so you can adopt a setup
+you already have instead of retyping it. Prints the canonical config, or writes
+it with `--out`.
+
+```bash
+mcp-config-sync import --client cursor --in ~/.cursor/mcp.json
+mcp-config-sync import --client claude-desktop \
+  --in "~/Library/Application Support/Claude/claude_desktop_config.json" \
+  --out config.json
+```
+
+When a source file does not state a remote server's transport, `http` is assumed
+and a warning says so, so you can correct it if it should be `sse`.
+
+### transfer
+
+Move a setup straight from one client's file to another, through the canonical
+shape, in a single step. Warnings from both the import and the export are shown
+together.
+
+```bash
+mcp-config-sync transfer --from cursor --to zed --in ~/.cursor/mcp.json
+mcp-config-sync transfer --from claude-desktop --to vscode \
+  --in claude_desktop_config.json --out .vscode/mcp.json
+```
+
+### merge
+
+Combine several canonical configs into one, in the order given. This is how a
+shared team config and your personal one become a single source of truth. If two
+sources name the same server, the default is to stop and list the clashes; pass
+`--on-conflict first` or `--on-conflict last` to pick a winner.
+
+```bash
+mcp-config-sync merge team.json personal.json --out config.json
+mcp-config-sync merge base.json overrides.json --on-conflict last
+```
+
+### list-clients
+
+Show the registered clients and where each expects its file.
+
+```bash
+mcp-config-sync list-clients
+```
 
 ## Secrets and file permissions
 
@@ -119,8 +259,9 @@ The canonical file doubles as where your tokens live, inside `env` and
 
 - `config.json` is gitignored. Commit `config.example.json` instead, with
   placeholder values.
-- Keep it private with `chmod 600 config.json`. The tool warns you if the file
-  is readable by other users.
+- Keep it private with `chmod 600 config.json`. The tool warns you whenever it
+  reads a config that other users can read, and reminds you to lock down any
+  canonical file it writes.
 - Tokens stay in this one file. There is no `.env` and nothing is read from the
   environment.
 
@@ -131,20 +272,29 @@ src/mcp_config_sync/
   schema.py        the canonical shape, in one place
   validate.py      collects every problem, never raises on bad input
   canonical.py     load the file and check its permissions
-  converters/      one module per client
+  converters/      one module per client, each works in both directions
+  operations.py    transfer (round-trip) and merge
   registry.py      where clients register
-  cli.py           validate, convert, sync, list-clients
+  cli.py           validate, convert, sync, import, transfer, merge, list-clients
 tests/             the test suite
 config.example.json
 ```
 
+## Adding a client
+
+Each converter is one small module under `converters/` that subclasses
+`Converter`: set `client_id`, `display_name`, and `output_filename`, implement
+`convert` (canonical to client) and `to_canonical` (client back to canonical),
+then register the class in `registry.py`. The canonical shape and the validator
+are shared, so a new client cannot drift from the format the rest of the tool
+agrees on. Shared import inference for `mcpServers`-style files lives in
+`converters/_helpers.py`.
+
 ## Roadmap
 
-- A Cursor converter (close to Claude Desktop, so it lands next).
-- Reading client files back into the canonical shape, to import an existing
-  setup.
-- Externalizing secrets through VS Code `inputs` so generated files can ship
-  without tokens in them.
+- Externalize secrets through VS Code `inputs` and Cursor `${env:...}` so the
+  generated files can ship without tokens inlined.
+- More clients as their config formats stabilize.
 
 ## License
 
