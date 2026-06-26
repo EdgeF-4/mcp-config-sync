@@ -5,6 +5,7 @@ Subcommands:
 * ``validate``     check the canonical config and report every problem.
 * ``convert``      print or write one client's config.
 * ``sync``         write every client's config into an output directory.
+* ``import``       read a client's own file back into the canonical shape.
 * ``list-clients`` show the registered clients.
 
 The canonical file defaults to ``config.json`` in the current directory, which
@@ -73,6 +74,20 @@ def _build_parser() -> argparse.ArgumentParser:
         help="limit to this client id; may be repeated",
     )
     sync_parser.set_defaults(handler=_cmd_sync)
+
+    import_parser = subparsers.add_parser(
+        "import", help="read a client's own config back into the canonical shape"
+    )
+    import_parser.add_argument(
+        "--client", required=True, help="client id the input file belongs to"
+    )
+    import_parser.add_argument(
+        "--in", dest="infile", required=True, help="the client config file to read"
+    )
+    import_parser.add_argument(
+        "--out", help="write the canonical config here instead of standard output"
+    )
+    import_parser.set_defaults(handler=_cmd_import)
 
     list_parser = subparsers.add_parser(
         "list-clients", help="show the registered clients"
@@ -175,6 +190,45 @@ def _cmd_sync(args) -> int:
     return 0
 
 
+def _cmd_import(args) -> int:
+    try:
+        converter = get_converter(args.client)
+        client_config = load_canonical(args.infile)
+    except UnknownClientError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    if not converter.supports_import:
+        print(
+            f"error: {converter.display_name} configs cannot be imported",
+            file=sys.stderr,
+        )
+        return 1
+
+    result = converter.to_canonical(client_config)
+    _print_warnings(result.warnings)
+
+    # Validation here is advisory: surface anything the source could not express
+    # cleanly, but still emit the canonical so the user can finish it by hand.
+    for issue in validate_canonical(result.canonical):
+        print(f"warning: imported config needs attention at {issue}", file=sys.stderr)
+
+    text = _dumps(result.canonical)
+    if args.out:
+        _write_file(args.out, text)
+        print(f"wrote {args.out}")
+        print(
+            f"note: this file may hold tokens; run 'chmod 600 {args.out}'",
+            file=sys.stderr,
+        )
+    else:
+        print(text)
+    return 0
+
+
 def _cmd_list_clients(args) -> int:
     for client_id in available_clients():
         converter = get_converter(client_id)
@@ -183,6 +237,11 @@ def _cmd_list_clients(args) -> int:
         if hint:
             print(f"{'':16} {hint}")
     return 0
+
+
+def _print_warnings(warnings) -> None:
+    for warning in warnings:
+        print(f"warning: {warning}", file=sys.stderr)
 
 
 def _dumps(config: dict) -> str:

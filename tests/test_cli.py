@@ -71,6 +71,33 @@ def test_sync_writes_every_client(tmp_path):
     assert os.path.exists(vscode)
 
 
+def test_import_prints_canonical(tmp_path, capsys):
+    client = {"mcpServers": {"fs": {"command": "npx", "args": ["-y", "server"]}}}
+    path = write_config(str(tmp_path / "claude_desktop_config.json"), client)
+    assert main(["import", "--client", "claude-desktop", "--in", path]) == 0
+    parsed = json.loads(capsys.readouterr().out)
+    assert parsed["version"] == "1"
+    assert parsed["servers"]["fs"]["type"] == "stdio"
+
+
+def test_import_writes_file(tmp_path):
+    client = {"servers": {"api": {"type": "http", "url": "https://mcp.example.com"}}}
+    path = write_config(str(tmp_path / "mcp.json"), client)
+    out = str(tmp_path / "config.json")
+    assert main(["import", "--client", "vscode", "--in", path, "--out", out]) == 0
+    parsed = json.loads(open(out, encoding="utf-8").read())
+    assert parsed["servers"]["api"]["type"] == "http"
+
+
+def test_import_unknown_client_returns_error(tmp_path):
+    path = write_config(str(tmp_path / "x.json"), {"mcpServers": {}})
+    assert main(["import", "--client", "emacs", "--in", path]) == 1
+
+
+def test_import_missing_file_returns_error():
+    assert main(["import", "--client", "vscode", "--in", "/no/such/file.json"]) == 1
+
+
 def test_list_clients(capsys):
     assert main(["list-clients"]) == 0
     out = capsys.readouterr().out

@@ -9,7 +9,8 @@ does not run remote (http or sse) servers, so those are skipped with a warning.
 from __future__ import annotations
 
 from ..schema import STDIO
-from .base import ConversionResult, Converter
+from ._helpers import server_from_mcp_entry
+from .base import ConversionResult, Converter, ImportResult
 
 
 class ClaudeDesktopConverter(Converter):
@@ -41,6 +42,18 @@ class ClaudeDesktopConverter(Converter):
             servers[name] = entry
 
         return ConversionResult({"mcpServers": servers}, warnings)
+
+    def to_canonical(self, client_config: dict) -> ImportResult:
+        servers = {}
+        warnings: list = []
+
+        for name, entry in client_config.get("mcpServers", {}).items():
+            server, entry_warnings = server_from_mcp_entry(name, entry)
+            warnings.extend(entry_warnings)
+            if server is not None:
+                servers[name] = server
+
+        return self._wrap(servers, warnings)
 
     def default_path_hint(self) -> str:
         return (

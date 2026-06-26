@@ -9,8 +9,9 @@ in this first pass.
 
 from __future__ import annotations
 
-from ..schema import STDIO
-from .base import ConversionResult, Converter
+from ..schema import HTTP, STDIO
+from ._helpers import remote_from, stdio_from_entry
+from .base import ConversionResult, Converter, ImportResult
 
 
 class VSCodeConverter(Converter):
@@ -39,6 +40,40 @@ class VSCodeConverter(Converter):
             servers[name] = entry
 
         return ConversionResult({"servers": servers}, warnings)
+
+    def to_canonical(self, client_config: dict) -> ImportResult:
+        servers = {}
+        warnings: list = []
+
+        for name, entry in client_config.get("servers", {}).items():
+            if not isinstance(entry, dict):
+                warnings.append(f"{name}: entry is not an object; skipped")
+                continue
+            stype = entry.get("type")
+            if stype == STDIO or (stype is None and "command" in entry):
+                servers[name] = stdio_from_entry(entry)
+            elif stype in (HTTP, "sse") or "url" in entry:
+                server_type = stype if stype in (HTTP, "sse") else HTTP
+                if stype not in (HTTP, "sse"):
+                    warnings.append(
+                        f"{name}: remote transport not stated by the source; "
+                        f"assumed '{HTTP}'"
+                    )
+                servers[name] = remote_from(
+                    entry.get("url"), server_type, entry.get("headers")
+                )
+            else:
+                warnings.append(
+                    f"{name}: entry has neither 'command' nor 'url'; skipped"
+                )
+
+        if "inputs" in client_config:
+            warnings.append(
+                "VS Code 'inputs' (prompted variables) are not imported; "
+                "set the resolved values in the canonical config"
+            )
+
+        return self._wrap(servers, warnings)
 
     def default_path_hint(self) -> str:
         return "Workspace: .vscode/mcp.json"
