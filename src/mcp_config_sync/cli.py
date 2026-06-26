@@ -1,0 +1,201 @@
+"""Command line entry point.
+
+Subcommands:
+
+* ``validate``     check the canonical config and report every problem.
+* ``convert``      print or write one client's config.
+* ``sync``         write every client's config into an output directory.
+* ``list-clients`` show the registered clients.
+
+The canonical file defaults to ``config.json`` in the current directory, which
+is the gitignored, ``chmod 600`` file that holds your tokens.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+
+from .canonical import ConfigError, load_canonical, permission_warnings
+from .registry import UnknownClientError, available_clients, get_converter
+from .validate import validate_canonical
+
+DEFAULT_CONFIG = "config.json"
+
+
+def main(argv=None) -> int:
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    if not getattr(args, "handler", None):
+        parser.print_help()
+        return 1
+    return args.handler(args)
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="mcp-config-sync",
+        description="Keep one canonical MCP config and generate client files from it.",
+    )
+    subparsers = parser.add_subparsers(dest="command")
+
+    validate_parser = subparsers.add_parser(
+        "validate", help="check the canonical config"
+    )
+    _add_config_arg(validate_parser)
+    validate_parser.set_defaults(handler=_cmd_validate)
+
+    convert_parser = subparsers.add_parser(
+        "convert", help="generate one client's config"
+    )
+    _add_config_arg(convert_parser)
+    convert_parser.add_argument(
+        "--client", required=True, help="target client id (see list-clients)"
+    )
+    convert_parser.add_argument(
+        "--out", help="write to this file instead of standard output"
+    )
+    convert_parser.set_defaults(handler=_cmd_convert)
+
+    sync_parser = subparsers.add_parser(
+        "sync", help="write every client's config into a directory"
+    )
+    _add_config_arg(sync_parser)
+    sync_parser.add_argument(
+        "--out-dir", default="dist", help="output directory (default: dist)"
+    )
+    sync_parser.add_argument(
+        "--client",
+        action="append",
+        dest="clients",
+        help="limit to this client id; may be repeated",
+    )
+    sync_parser.set_defaults(handler=_cmd_sync)
+
+    list_parser = subparsers.add_parser(
+        "list-clients", help="show the registered clients"
+    )
+    list_parser.set_defaults(handler=_cmd_list_clients)
+
+    return parser
+
+
+def _add_config_arg(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--config",
+        default=DEFAULT_CONFIG,
+        help=f"path to the canonical config (default: {DEFAULT_CONFIG})",
+    )
+
+
+def _load_and_validate(path: str) -> dict:
+    """Load the config, warn about file permissions, and stop on validation errors."""
+
+    config = load_canonical(path)
+    for warning in permission_warnings(path):
+        print(f"warning: {warning}", file=sys.stderr)
+
+    issues = validate_canonical(config)
+    if issues:
+        print(f"{path} is not valid:", file=sys.stderr)
+        for issue in issues:
+            print(f"  {issue}", file=sys.stderr)
+        raise _ExitError(1)
+    return config
+
+
+class _ExitError(Exception):
+    def __init__(self, code: int):
+        self.code = code
+
+
+def _cmd_validate(args) -> int:
+    try:
+        _load_and_validate(args.config)
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except _ExitError as exc:
+        return exc.code
+    print(f"{args.config} is valid.")
+    return 0
+
+
+def _cmd_convert(args) -> int:
+    try:
+        config = _load_and_validate(args.config)
+        converter = get_converter(args.client)
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except UnknownClientError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except _ExitError as exc:
+        return exc.code
+
+    result = converter.convert(config)
+    for warning in result.warnings:
+        print(f"warning: {warning}", file=sys.stderr)
+
+    text = _dumps(result.config)
+    if args.out:
+        _write_file(args.out, text)
+        print(f"wrote {args.out}")
+    else:
+        print(text)
+    return 0
+
+
+def _cmd_sync(args) -> int:
+    try:
+        config = _load_and_validate(args.config)
+        client_ids = args.clients or available_clients()
+        converters = [get_converter(cid) for cid in client_ids]
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except UnknownClientError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except _ExitError as exc:
+        return exc.code
+
+    for converter in converters:
+        result = converter.convert(config)
+        target_dir = os.path.join(args.out_dir, converter.client_id)
+        os.makedirs(target_dir, exist_ok=True)
+        target = os.path.join(target_dir, converter.output_filename)
+        _write_file(target, _dumps(result.config))
+        print(f"wrote {target}")
+        for warning in result.warnings:
+            print(f"  warning: {warning}", file=sys.stderr)
+    return 0
+
+
+def _cmd_list_clients(args) -> int:
+    for client_id in available_clients():
+        converter = get_converter(client_id)
+        print(f"{client_id:16} {converter.display_name}")
+        hint = converter.default_path_hint()
+        if hint:
+            print(f"{'':16} {hint}")
+    return 0
+
+
+def _dumps(config: dict) -> str:
+    return json.dumps(config, indent=2, ensure_ascii=False) + "\n"
+
+
+def _write_file(path: str, text: str) -> None:
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,16 @@
+# The real canonical config holds tokens. Keep it out of git. Copy
+# config.example.json to config.json, then run: chmod 600 config.json
+config.json
+
+# Generated client configs
+/dist/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+.pytest_cache/
+.venv/
+venv/
