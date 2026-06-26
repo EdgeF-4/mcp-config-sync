@@ -6,6 +6,8 @@ Subcommands:
 * ``convert``      print or write one client's config.
 * ``sync``         write every client's config into an output directory.
 * ``import``       read a client's own file back into the canonical shape.
+* ``transfer``     move a setup straight from one client's file to another.
+* ``merge``        combine several canonical configs into one.
 * ``list-clients`` show the registered clients.
 
 The canonical file defaults to ``config.json`` in the current directory, which
@@ -20,6 +22,7 @@ import os
 import sys
 
 from .canonical import ConfigError, load_canonical, permission_warnings
+from .operations import MergeConflictError, TransferError, merge, transfer
 from .registry import UnknownClientError, available_clients, get_converter
 from .validate import validate_canonical
 
@@ -88,6 +91,41 @@ def _build_parser() -> argparse.ArgumentParser:
         "--out", help="write the canonical config here instead of standard output"
     )
     import_parser.set_defaults(handler=_cmd_import)
+
+    transfer_parser = subparsers.add_parser(
+        "transfer", help="convert one client's file straight into another's"
+    )
+    transfer_parser.add_argument(
+        "--from", dest="source", required=True, help="client id of the input file"
+    )
+    transfer_parser.add_argument(
+        "--to", dest="target", required=True, help="client id to generate"
+    )
+    transfer_parser.add_argument(
+        "--in", dest="infile", required=True, help="the source client config file"
+    )
+    transfer_parser.add_argument(
+        "--out", help="write to this file instead of standard output"
+    )
+    transfer_parser.set_defaults(handler=_cmd_transfer)
+
+    merge_parser = subparsers.add_parser(
+        "merge", help="combine several canonical configs into one"
+    )
+    merge_parser.add_argument(
+        "sources", nargs="+", help="canonical config files to merge, in order"
+    )
+    merge_parser.add_argument(
+        "--out", help="write the merged config here instead of standard output"
+    )
+    merge_parser.add_argument(
+        "--on-conflict",
+        choices=("error", "first", "last"),
+        default="error",
+        help="what to do when two sources define the same server name "
+        "(default: error)",
+    )
+    merge_parser.set_defaults(handler=_cmd_merge)
 
     list_parser = subparsers.add_parser(
         "list-clients", help="show the registered clients"
@@ -216,6 +254,67 @@ def _cmd_import(args) -> int:
     for issue in validate_canonical(result.canonical):
         print(f"warning: imported config needs attention at {issue}", file=sys.stderr)
 
+    text = _dumps(result.canonical)
+    if args.out:
+        _write_file(args.out, text)
+        print(f"wrote {args.out}")
+        print(
+            f"note: this file may hold tokens; run 'chmod 600 {args.out}'",
+            file=sys.stderr,
+        )
+    else:
+        print(text)
+    return 0
+
+
+def _cmd_transfer(args) -> int:
+    try:
+        client_config = load_canonical(args.infile)
+        result = transfer(args.source, args.target, client_config)
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except UnknownClientError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except TransferError as exc:
+        print(f"error: {args.infile} did not produce a valid canonical config:", file=sys.stderr)
+        for issue in exc.issues:
+            print(f"  {issue}", file=sys.stderr)
+        return 1
+
+    _print_warnings(result.warnings)
+    text = _dumps(result.config)
+    if args.out:
+        _write_file(args.out, text)
+        print(f"wrote {args.out}")
+    else:
+        print(text)
+    return 0
+
+
+def _cmd_merge(args) -> int:
+    configs = []
+    try:
+        for source in args.sources:
+            configs.append(_load_and_validate(source))
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except _ExitError as exc:
+        return exc.code
+
+    try:
+        result = merge(configs, on_conflict=args.on_conflict)
+    except MergeConflictError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        print(
+            "re-run with --on-conflict first or last to choose which one wins",
+            file=sys.stderr,
+        )
+        return 1
+
+    _print_warnings(result.warnings)
     text = _dumps(result.canonical)
     if args.out:
         _write_file(args.out, text)

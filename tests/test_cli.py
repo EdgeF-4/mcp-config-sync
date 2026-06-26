@@ -98,6 +98,74 @@ def test_import_missing_file_returns_error():
     assert main(["import", "--client", "vscode", "--in", "/no/such/file.json"]) == 1
 
 
+def test_transfer_prints_target_config(tmp_path, capsys):
+    client = {"mcpServers": {"fs": {"command": "npx", "args": ["-y", "server"]}}}
+    path = write_config(str(tmp_path / "cursor.json"), client)
+    code = main(["transfer", "--from", "cursor", "--to", "vscode", "--in", path])
+    assert code == 0
+    parsed = json.loads(capsys.readouterr().out)
+    assert parsed["servers"]["fs"]["type"] == "stdio"
+
+
+def test_transfer_writes_file(tmp_path):
+    client = {"mcpServers": {"fs": {"command": "npx"}}}
+    path = write_config(str(tmp_path / "cursor.json"), client)
+    out = str(tmp_path / "zed.json")
+    code = main(
+        ["transfer", "--from", "cursor", "--to", "zed", "--in", path, "--out", out]
+    )
+    assert code == 0
+    parsed = json.loads(open(out, encoding="utf-8").read())
+    assert "context_servers" in parsed
+
+
+def test_transfer_invalid_source_returns_error(tmp_path, capsys):
+    client = {"mcpServers": {"x": {"note": "nothing usable"}}}
+    path = write_config(str(tmp_path / "cursor.json"), client)
+    code = main(["transfer", "--from", "cursor", "--to", "vscode", "--in", path])
+    assert code == 1
+    assert "valid canonical" in capsys.readouterr().err
+
+
+def test_merge_combines_files(tmp_path, capsys):
+    a = write_config(
+        str(tmp_path / "a.json"),
+        {"version": "1", "servers": {"fs": {"type": "stdio", "command": "npx"}}},
+    )
+    b = write_config(
+        str(tmp_path / "b.json"),
+        {
+            "version": "1",
+            "servers": {"api": {"type": "http", "url": "https://mcp.example.com"}},
+        },
+    )
+    assert main(["merge", a, b]) == 0
+    parsed = json.loads(capsys.readouterr().out)
+    assert set(parsed["servers"]) == {"fs", "api"}
+
+
+def test_merge_conflict_returns_error(tmp_path, capsys):
+    server = {"version": "1", "servers": {"fs": {"type": "stdio", "command": "npx"}}}
+    a = write_config(str(tmp_path / "a.json"), server)
+    b = write_config(str(tmp_path / "b.json"), server)
+    assert main(["merge", a, b]) == 1
+    assert "more than one source" in capsys.readouterr().err
+
+
+def test_merge_last_wins(tmp_path, capsys):
+    a = write_config(
+        str(tmp_path / "a.json"),
+        {"version": "1", "servers": {"fs": {"type": "stdio", "command": "npx"}}},
+    )
+    b = write_config(
+        str(tmp_path / "b.json"),
+        {"version": "1", "servers": {"fs": {"type": "stdio", "command": "uvx"}}},
+    )
+    assert main(["merge", a, b, "--on-conflict", "last"]) == 0
+    parsed = json.loads(capsys.readouterr().out)
+    assert parsed["servers"]["fs"]["command"] == "uvx"
+
+
 def test_list_clients(capsys):
     assert main(["list-clients"]) == 0
     out = capsys.readouterr().out
