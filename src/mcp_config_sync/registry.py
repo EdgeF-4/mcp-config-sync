@@ -8,7 +8,11 @@ from __future__ import annotations
 
 from .converters.base import Converter
 from .converters.claude_desktop import ClaudeDesktopConverter
+from .converters.cursor import CursorConverter
+from .converters.generic import GenericConverter
 from .converters.vscode import VSCodeConverter
+from .converters.windsurf import WindsurfConverter
+from .converters.zed import ZedConverter
 
 
 class UnknownClientError(Exception):
@@ -17,7 +21,14 @@ class UnknownClientError(Exception):
 
 _CONVERTERS = {
     converter.client_id: converter
-    for converter in (ClaudeDesktopConverter(), VSCodeConverter())
+    for converter in (
+        ClaudeDesktopConverter(),
+        CursorConverter(),
+        GenericConverter(),
+        VSCodeConverter(),
+        WindsurfConverter(),
+        ZedConverter(),
+    )
 }
 
 

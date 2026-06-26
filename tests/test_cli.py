@@ -101,8 +101,8 @@ def test_import_missing_file_returns_error():
 def test_list_clients(capsys):
     assert main(["list-clients"]) == 0
     out = capsys.readouterr().out
-    assert "claude-desktop" in out
-    assert "vscode" in out
+    for client_id in ("claude-desktop", "vscode", "cursor", "windsurf", "zed", "generic"):
+        assert client_id in out
 
 
 def test_no_subcommand_prints_help(capsys):

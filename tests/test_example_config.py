@@ -4,7 +4,12 @@ import json
 import os
 
 from mcp_config_sync.converters.claude_desktop import ClaudeDesktopConverter
+from mcp_config_sync.converters.cursor import CursorConverter
+from mcp_config_sync.converters.generic import GenericConverter
 from mcp_config_sync.converters.vscode import VSCodeConverter
+from mcp_config_sync.converters.windsurf import WindsurfConverter
+from mcp_config_sync.converters.zed import ZedConverter
+from mcp_config_sync.registry import available_clients, get_converter
 from mcp_config_sync.validate import validate_canonical
 
 
@@ -34,3 +39,55 @@ def test_example_converts_to_vscode(repo_root):
     assert set(servers) == {"filesystem", "fetch", "company-api"}
     assert servers["company-api"]["type"] == "http"
     assert servers["filesystem"]["type"] == "stdio"
+
+
+def test_example_converts_to_cursor(repo_root):
+    result = CursorConverter().convert(load_example(repo_root))
+    servers = result.config["mcpServers"]
+    assert set(servers) == {"filesystem", "fetch", "company-api"}
+    assert servers["company-api"] == {"url": "https://mcp.example.com/v1",
+                                      "headers": {"Authorization": "Bearer REPLACE_WITH_YOUR_TOKEN"}}
+
+
+def test_example_converts_to_windsurf(repo_root):
+    result = WindsurfConverter().convert(load_example(repo_root))
+    servers = result.config["mcpServers"]
+    assert set(servers) == {"filesystem", "fetch", "company-api"}
+    assert "serverUrl" in servers["company-api"]
+
+
+def test_example_converts_to_zed(repo_root):
+    result = ZedConverter().convert(load_example(repo_root))
+    servers = result.config["context_servers"]
+    # The remote server is skipped; the two local ones carry over.
+    assert set(servers) == {"filesystem", "fetch"}
+    assert servers["filesystem"]["source"] == "custom"
+    assert any("company-api" in warning for warning in result.warnings)
+
+
+def test_example_converts_to_generic(repo_root):
+    result = GenericConverter().convert(load_example(repo_root))
+    servers = result.config["mcpServers"]
+    assert set(servers) == {"filesystem", "fetch", "company-api"}
+    assert servers["company-api"]["type"] == "http"
+    assert servers["filesystem"]["type"] == "stdio"
+
+
+def test_every_registered_client_round_trips_a_stdio_server(repo_root):
+    # A plain stdio server (no cwd) is something every client can express, so
+    # exporting then importing it should come back unchanged for all of them.
+    canonical = {
+        "version": "1",
+        "servers": {
+            "fs": {
+                "type": "stdio",
+                "command": "npx",
+                "args": ["-y", "server"],
+                "env": {"K": "v"},
+            }
+        },
+    }
+    for client_id in available_clients():
+        converter = get_converter(client_id)
+        back = converter.to_canonical(converter.convert(canonical).config)
+        assert back.canonical == canonical, client_id
