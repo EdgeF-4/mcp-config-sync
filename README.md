@@ -9,6 +9,10 @@ It also works the other way: import an existing client file back into the
 canonical shape, move a setup straight from one client to another, and merge a
 shared config with your own.
 
+![License: MIT](https://img.shields.io/badge/license-MIT-blue)
+![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue)
+![Runtime dependencies: none](https://img.shields.io/badge/runtime%20dependencies-none-brightgreen)
+
 ## Why I built this
 
 I ran the same handful of MCP servers in more than one tool. Every client wants
@@ -36,24 +40,30 @@ places they should not be.
 ## How it works
 
 You keep one canonical document (`config.json`). It lists every MCP server you
-run. Every client file is generated from it.
+run. Every client file is generated from it, and every converter works in both
+directions: `sync` writes left to right, `import` reads right to left.
 
-```
-                            +--> claude-desktop   claude_desktop_config.json
-                            +--> vscode           .vscode/mcp.json
-    config.json   --sync--> +--> cursor           .cursor/mcp.json
-    (canonical:             +--> windsurf         ~/.codeium/windsurf/mcp_config.json
-     the one file           +--> zed              settings.json (context_servers)
-     you edit)              +--> generic          mcpServers.json
+```mermaid
+flowchart LR
+    canonical["config.json<br>the canonical config<br>(the only file you edit)"]
+    canonical <--> cd["Claude Desktop<br>claude_desktop_config.json"]
+    canonical <--> vs["VS Code<br>.vscode/mcp.json"]
+    canonical <--> cu["Cursor<br>.cursor/mcp.json"]
+    canonical <--> ws["Windsurf<br>~/.codeium/windsurf/mcp_config.json"]
+    canonical <--> zd["Zed<br>settings.json (context_servers)"]
+    canonical <--> gn["generic<br>mcpServers.json"]
 ```
 
-The same converters run in reverse, so you are never stuck retyping a setup you
-already have:
+Two more operations build on the same converters, so you are never stuck
+retyping a setup you already have. `transfer` moves a setup from one client to
+another through the canonical shape, refusing to write anything if the middle
+step does not validate. `merge` combines several canonical sources into one.
 
-```
-    existing client file   --import-->   config.json   (adopt what you already run)
-    one client file        --transfer-->  another client file   (via the canonical shape)
-    team.json + personal.json   --merge-->   config.json   (combine sources)
+```mermaid
+flowchart LR
+    src["a file you already have<br>(say .cursor/mcp.json)"] -->|transfer| mid["canonical shape<br>validated in memory"] -->|transfer| dst["another client's file<br>(say Zed settings.json)"]
+    team["team.json"] -->|merge| out["config.json"]
+    personal["personal.json"] -->|merge| out
 ```
 
 The canonical document is the only file you edit. The generated files are
@@ -133,7 +143,7 @@ See `config.example.json` for a fuller starting point.
 ## Install
 
 ```bash
-git clone <your-fork-url> mcp-config-sync
+git clone https://github.com/EdgeF-4/mcp-config-sync.git
 cd mcp-config-sync
 pip install -e .
 ```
@@ -153,6 +163,25 @@ mcp-config-sync validate                       # check the file
 mcp-config-sync convert --client vscode        # print one client's config
 mcp-config-sync sync --out-dir dist            # write every client's config
 ```
+
+## Run it with Docker
+
+If you would rather not install anything, build the image once and run the tool
+against whatever directory you mount:
+
+```bash
+docker build -t mcp-config-sync .
+
+docker run --rm -v "$PWD:/work" mcp-config-sync validate
+docker run --rm -v "$PWD:/work" mcp-config-sync sync --out-dir dist
+docker run --rm -v "$PWD:/work" mcp-config-sync list-clients
+```
+
+The image holds the tool and nothing else. Your `config.json` stays on your
+machine and is read through the mount, so tokens are never baked into a layer
+(`.dockerignore` keeps it out of the build context too). On Linux, add
+`--user "$(id -u):$(id -g)"` so the files `sync` writes are owned by you rather
+than root.
 
 ## Commands
 
@@ -278,6 +307,7 @@ src/mcp_config_sync/
   cli.py           validate, convert, sync, import, transfer, merge, list-clients
 tests/             the test suite
 config.example.json
+Dockerfile         a containerized copy of the CLI, nothing else inside
 ```
 
 ## Adding a client
