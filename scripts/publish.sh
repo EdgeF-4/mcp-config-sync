@@ -10,7 +10,7 @@
 #
 # Usage:
 #   scripts/publish.sh                         # dry run: check, build, print plan
-#   scripts/publish.sh --push git@github.com:you/mcp-config-sync.git
+#   scripts/publish.sh --push https://github.com/you/mcp-config-sync.git
 
 set -euo pipefail
 
@@ -89,7 +89,7 @@ EOF
 fi
 
 if [ -z "$REMOTE_URL" ]; then
-  echo "--push needs a git remote url, for example git@github.com:you/repo.git" >&2
+  echo "--push needs a git remote url, for example https://github.com/you/repo.git" >&2
   exit 2
 fi
 
