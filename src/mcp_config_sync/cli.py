@@ -5,6 +5,7 @@ Subcommands:
 * ``validate``     check the canonical config and report every problem.
 * ``convert``      print or write one client's config.
 * ``sync``         write every client's config into an output directory.
+* ``check``        report missing or stale generated files without writing.
 * ``import``       read a client's own file back into the canonical shape.
 * ``transfer``     move a setup straight from one client's file to another.
 * ``merge``        combine several canonical configs into one.
@@ -17,9 +18,13 @@ is the gitignored, ``chmod 600`` file that holds your tokens.
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
+import shlex
+import subprocess
 import sys
+import tempfile
 
 from .canonical import ConfigError, load_canonical, permission_warnings
 from .operations import MergeConflictError, TransferError, merge, transfer
@@ -33,6 +38,7 @@ def main(argv=None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
     if not getattr(args, "handler", None):
+        print("error: choose a command shown below, then retry", file=sys.stderr)
         parser.print_help()
         return 1
     return args.handler(args)
@@ -68,7 +74,9 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_config_arg(sync_parser)
     sync_parser.add_argument(
-        "--out-dir", default="dist", help="output directory (default: dist)"
+        "--out-dir",
+        default="generated",
+        help="output directory (default: generated)",
     )
     sync_parser.add_argument(
         "--client",
@@ -77,6 +85,23 @@ def _build_parser() -> argparse.ArgumentParser:
         help="limit to this client id; may be repeated",
     )
     sync_parser.set_defaults(handler=_cmd_sync)
+
+    check_parser = subparsers.add_parser(
+        "check", help="report missing or stale generated client files without writing"
+    )
+    _add_config_arg(check_parser)
+    check_parser.add_argument(
+        "--out-dir",
+        default="generated",
+        help="output directory to check (default: generated)",
+    )
+    check_parser.add_argument(
+        "--client",
+        action="append",
+        dest="clients",
+        help="limit to this client id; may be repeated",
+    )
+    check_parser.set_defaults(handler=_cmd_check)
 
     import_parser = subparsers.add_parser(
         "import", help="read a client's own config back into the canonical shape"
@@ -195,7 +220,8 @@ def _cmd_convert(args) -> int:
 
     text = _dumps(result.config)
     if args.out:
-        _write_file(args.out, text)
+        if not _write_or_report(args.out, text):
+            return 1
         print(f"wrote {args.out}")
     else:
         print(text)
@@ -216,16 +242,116 @@ def _cmd_sync(args) -> int:
     except _ExitError as exc:
         return exc.code
 
+    planned = []
     for converter in converters:
         result = converter.convert(config)
         target_dir = os.path.join(args.out_dir, converter.client_id)
-        os.makedirs(target_dir, exist_ok=True)
         target = os.path.join(target_dir, converter.output_filename)
-        _write_file(target, _dumps(result.config))
+        planned.append((target, _dumps(result.config), result.warnings))
+
+    written = 0
+    for target, text, warnings in planned:
+        if not _write_or_report(target, text):
+            if written:
+                print(
+                    f"note: {written} file(s) were written before sync stopped. "
+                    "Fix the reported path and rerun the same sync command; "
+                    "repeated writes are safe",
+                    file=sys.stderr,
+                )
+            return 1
         print(f"wrote {target}")
-        for warning in result.warnings:
+        written += 1
+        for warning in warnings:
             print(f"  warning: {warning}", file=sys.stderr)
     return 0
+
+
+def _cmd_check(args) -> int:
+    try:
+        config = _load_and_validate(args.config)
+        client_ids = args.clients or available_clients()
+        converters = [get_converter(cid) for cid in client_ids]
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except UnknownClientError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except _ExitError as exc:
+        return exc.code
+
+    sync_parts = ["mcp-config-sync", "sync", "--out-dir", args.out_dir]
+    if args.config != DEFAULT_CONFIG:
+        sync_parts.extend(("--config", args.config))
+    for client_id in args.clients or []:
+        sync_parts.extend(("--client", client_id))
+    if os.name == "nt":
+        sync_command = subprocess.list2cmdline(sync_parts)
+    else:
+        sync_command = shlex.join(sync_parts)
+
+    needs_sync = False
+    for converter in converters:
+        result = converter.convert(config)
+        target = os.path.join(
+            args.out_dir, converter.client_id, converter.output_filename
+        )
+        expected = _dumps(result.config)
+        for warning in result.warnings:
+            print(f"  warning: {warning}", file=sys.stderr)
+        try:
+            with open(target, "r", encoding="utf-8") as handle:
+                actual = handle.read()
+                mode = os.fstat(handle.fileno()).st_mode
+        except FileNotFoundError:
+            print(f"missing {target}; run '{sync_command}'")
+            needs_sync = True
+            continue
+        except IsADirectoryError:
+            print(
+                f"error: expected a generated file but found a directory at {target}. "
+                f"Move that directory, then run '{sync_command}'",
+                file=sys.stderr,
+            )
+            needs_sync = True
+            continue
+        except PermissionError:
+            print(
+                f"error: cannot read {target}: permission denied. "
+                "Grant read access or choose another output directory, then retry",
+                file=sys.stderr,
+            )
+            needs_sync = True
+            continue
+        except UnicodeDecodeError:
+            print(
+                f"error: {target} is not UTF-8 text. Run '{sync_command}' "
+                "to replace it with generated JSON",
+                file=sys.stderr,
+            )
+            needs_sync = True
+            continue
+        except OSError as exc:
+            reason = exc.strerror or str(exc)
+            print(
+                f"error: cannot read {target}: {reason}. "
+                "Check the path and file access, then retry",
+                file=sys.stderr,
+            )
+            needs_sync = True
+            continue
+
+        if actual != expected:
+            print(f"stale {target}; run '{sync_command}'")
+            needs_sync = True
+        elif os.name == "posix" and mode & 0o077:
+            print(f"unsafe permissions on {target}; run 'chmod 600 {target}'")
+            needs_sync = True
+        else:
+            print(f"current {target}")
+
+    return 1 if needs_sync else 0
 
 
 def _cmd_import(args) -> int:
@@ -241,22 +367,39 @@ def _cmd_import(args) -> int:
 
     if not converter.supports_import:
         print(
-            f"error: {converter.display_name} configs cannot be imported",
+            f"error: {converter.display_name} configs cannot be imported. "
+            "Choose a client with import support, then retry",
             file=sys.stderr,
         )
         return 1
 
-    result = converter.to_canonical(client_config)
+    try:
+        result = converter.to_canonical(client_config)
+    except (AttributeError, TypeError):
+        print(
+            f"error: {args.infile} does not have the documented object shape. "
+            "Replace its server map with a JSON object, then retry",
+            file=sys.stderr,
+        )
+        return 1
     _print_warnings(result.warnings)
 
-    # Validation here is advisory: surface anything the source could not express
-    # cleanly, but still emit the canonical so the user can finish it by hand.
-    for issue in validate_canonical(result.canonical):
-        print(f"warning: imported config needs attention at {issue}", file=sys.stderr)
+    issues = validate_canonical(result.canonical)
+    if issues:
+        print(
+            f"error: {args.infile} did not produce a valid canonical "
+            "config:",
+            file=sys.stderr,
+        )
+        for issue in issues:
+            print(f"  {issue}", file=sys.stderr)
+        print("fix the source entries listed above, then retry", file=sys.stderr)
+        return 1
 
     text = _dumps(result.canonical)
     if args.out:
-        _write_file(args.out, text)
+        if not _write_or_report(args.out, text):
+            return 1
         print(f"wrote {args.out}")
         print(
             f"note: this file may hold tokens; run 'chmod 600 {args.out}'",
@@ -278,15 +421,20 @@ def _cmd_transfer(args) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     except TransferError as exc:
-        print(f"error: {args.infile} did not produce a valid canonical config:", file=sys.stderr)
+        print(
+            f"error: {args.infile} did not produce a valid canonical config:",
+            file=sys.stderr,
+        )
         for issue in exc.issues:
             print(f"  {issue}", file=sys.stderr)
+        print("fix the source entries listed above, then retry", file=sys.stderr)
         return 1
 
     _print_warnings(result.warnings)
     text = _dumps(result.config)
     if args.out:
-        _write_file(args.out, text)
+        if not _write_or_report(args.out, text):
+            return 1
         print(f"wrote {args.out}")
     else:
         print(text)
@@ -317,7 +465,8 @@ def _cmd_merge(args) -> int:
     _print_warnings(result.warnings)
     text = _dumps(result.canonical)
     if args.out:
-        _write_file(args.out, text)
+        if not _write_or_report(args.out, text):
+            return 1
         print(f"wrote {args.out}")
         print(
             f"note: this file may hold tokens; run 'chmod 600 {args.out}'",
@@ -352,20 +501,56 @@ def _write_file(path: str, text: str) -> None:
     if parent:
         os.makedirs(parent, exist_ok=True)
 
-    # Generated configs can contain the same environment values and
-    # authorization headers as the canonical file. Create them owner-only, and
-    # tighten an existing file before writing new contents into it.
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-    descriptor = os.open(path, flags, 0o600)
+    # Stage beside the destination, then replace it in one filesystem operation.
+    # A failed write cannot truncate the last good config. mkstemp uses mode 600.
+    target_dir = parent or "."
+    prefix = f".{os.path.basename(path)}."
+    descriptor = -1
+    staged_path = None
     try:
+        descriptor, staged_path = tempfile.mkstemp(
+            dir=target_dir, prefix=prefix, suffix=".tmp", text=True
+        )
         if os.name == "posix":
             os.fchmod(descriptor, 0o600)
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             descriptor = -1
             handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(staged_path, path)
+        staged_path = None
     finally:
         if descriptor >= 0:
             os.close(descriptor)
+        if staged_path is not None:
+            try:
+                os.unlink(staged_path)
+            except OSError:
+                pass
+
+
+def _write_or_report(path: str, text: str) -> bool:
+    try:
+        _write_file(path, text)
+        return True
+    except OSError as exc:
+        reason = exc.strerror or str(exc)
+        if isinstance(exc, PermissionError):
+            action = "Grant write access to the parent directory or choose another path"
+        elif isinstance(exc, IsADirectoryError):
+            action = "Choose a file path instead of a directory"
+        elif isinstance(exc, (FileExistsError, NotADirectoryError)):
+            action = "Move the conflicting path or choose another destination"
+        elif exc.errno == errno.ENOSPC:
+            action = "Free disk space or choose another output directory"
+        else:
+            action = "Check the path, directory access, and free disk space"
+        print(
+            f"error: cannot write {path}: {reason}. {action}, then retry",
+            file=sys.stderr,
+        )
+        return False
 
 
 if __name__ == "__main__":

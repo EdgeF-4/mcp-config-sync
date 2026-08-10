@@ -1,9 +1,13 @@
 """Tests for the command line interface."""
 
+import errno
 import json
 import os
 import stat
 
+import pytest
+
+import mcp_config_sync.cli as cli_module
 from mcp_config_sync.cli import main
 
 
@@ -36,8 +40,28 @@ def test_validate_reports_errors(tmp_path, capsys):
     assert "command" in capsys.readouterr().err
 
 
-def test_validate_missing_file_returns_error():
+def test_validate_missing_file_returns_actionable_error(capsys):
     assert main(["validate", "--config", "/no/such/file.json"]) == 1
+    assert "Check the path or create the file, then retry" in capsys.readouterr().err
+
+
+def test_validate_invalid_json_returns_actionable_error(tmp_path, capsys):
+    path = tmp_path / "broken.json"
+    path.write_text('{"version":', encoding="utf-8")
+    assert main(["validate", "--config", str(path)]) == 1
+    assert "Fix the JSON near line" in capsys.readouterr().err
+
+
+def test_validate_directory_returns_actionable_error(tmp_path, capsys):
+    assert main(["validate", "--config", str(tmp_path)]) == 1
+    assert "Choose a JSON file path, then retry" in capsys.readouterr().err
+
+
+def test_validate_non_utf8_file_returns_actionable_error(tmp_path, capsys):
+    path = tmp_path / "binary.json"
+    path.write_bytes(b"\xff\xfe")
+    assert main(["validate", "--config", str(path)]) == 1
+    assert "Convert it to UTF-8 JSON, then retry" in capsys.readouterr().err
 
 
 def test_convert_prints_client_config(tmp_path, capsys):
@@ -59,9 +83,10 @@ def test_convert_writes_file(tmp_path):
         assert stat.S_IMODE(os.stat(out).st_mode) == 0o600
 
 
-def test_convert_unknown_client_returns_error(tmp_path):
+def test_convert_unknown_client_returns_actionable_error(tmp_path, capsys):
     path = write_config(str(tmp_path / "config.json"), good_config())
     assert main(["convert", "--client", "emacs", "--config", path]) == 1
+    assert "list-clients" in capsys.readouterr().err
 
 
 def test_sync_writes_every_client(tmp_path):
@@ -74,6 +99,17 @@ def test_sync_writes_every_client(tmp_path):
     assert os.path.exists(vscode)
 
 
+def test_sync_and_check_share_generated_default(tmp_path, monkeypatch, capsys):
+    path = write_config(str(tmp_path / "config.json"), good_config())
+    monkeypatch.chdir(tmp_path)
+
+    assert main(["sync", "--config", path, "--client", "generic"]) == 0
+    capsys.readouterr()
+    assert (tmp_path / "generated" / "generic" / "mcpServers.json").exists()
+    assert main(["check", "--config", path, "--client", "generic"]) == 0
+    assert "current generated/generic/mcpServers.json" in capsys.readouterr().out
+
+
 def test_sync_outputs_are_private(tmp_path):
     path = write_config(str(tmp_path / "config.json"), good_config())
     out_dir = str(tmp_path / "dist")
@@ -83,6 +119,154 @@ def test_sync_outputs_are_private(tmp_path):
     output = os.path.join(out_dir, "generic", "mcpServers.json")
     if os.name == "posix":
         assert stat.S_IMODE(os.stat(output).st_mode) == 0o600
+
+
+def test_check_reports_missing_then_current_output(tmp_path, capsys):
+    path = write_config(str(tmp_path / "config.json"), good_config())
+    out_dir = str(tmp_path / "dist")
+    args = ["--config", path, "--client", "generic", "--out-dir", out_dir]
+
+    assert main(["check", *args]) == 1
+    missing = capsys.readouterr().out
+    assert "missing" in missing
+    assert "mcp-config-sync sync" in missing
+
+    assert main(["sync", *args]) == 0
+    capsys.readouterr()
+    assert main(["check", *args]) == 0
+    assert "current" in capsys.readouterr().out
+
+
+def test_check_quotes_repair_paths_with_spaces(tmp_path, capsys):
+    path = write_config(str(tmp_path / "source config.json"), good_config())
+    out_dir = str(tmp_path / "generated files")
+
+    assert main(
+        ["check", "--config", path, "--client", "generic", "--out-dir", out_dir]
+    ) == 1
+    message = capsys.readouterr().out
+    assert f"--out-dir '{out_dir}'" in message
+    assert f"--config '{path}'" in message
+
+
+def test_check_reports_stale_output_with_fix(tmp_path, capsys):
+    path = write_config(str(tmp_path / "config.json"), good_config())
+    out_dir = str(tmp_path / "dist")
+    args = ["--config", path, "--client", "generic", "--out-dir", out_dir]
+    assert main(["sync", *args]) == 0
+    capsys.readouterr()
+
+    output = tmp_path / "dist" / "generic" / "mcpServers.json"
+    output.write_text("{}\n", encoding="utf-8")
+    assert main(["check", *args]) == 1
+    message = capsys.readouterr().out
+    assert "stale" in message
+    assert "mcp-config-sync sync" in message
+
+
+def test_check_reports_non_utf8_output_with_fix(tmp_path, capsys):
+    path = write_config(str(tmp_path / "config.json"), good_config())
+    out_dir = str(tmp_path / "dist")
+    args = ["--config", path, "--client", "generic", "--out-dir", out_dir]
+    assert main(["sync", *args]) == 0
+    capsys.readouterr()
+
+    output = tmp_path / "dist" / "generic" / "mcpServers.json"
+    output.write_bytes(b"\xff\xfe")
+    assert main(["check", *args]) == 1
+    error = capsys.readouterr().err
+    assert "is not UTF-8 text" in error
+    assert "to replace it with generated JSON" in error
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permission bits only")
+def test_check_reports_unsafe_permissions_with_fix(tmp_path, capsys):
+    path = write_config(str(tmp_path / "config.json"), good_config())
+    out_dir = str(tmp_path / "dist")
+    args = ["--config", path, "--client", "generic", "--out-dir", out_dir]
+    assert main(["sync", *args]) == 0
+    capsys.readouterr()
+
+    output = tmp_path / "dist" / "generic" / "mcpServers.json"
+    os.chmod(output, 0o644)
+    assert main(["check", *args]) == 1
+    assert f"chmod 600 {output}" in capsys.readouterr().out
+
+
+def test_convert_write_failure_is_actionable_and_preserves_directory(
+    tmp_path, capsys
+):
+    path = write_config(str(tmp_path / "config.json"), good_config())
+    output_directory = tmp_path / "already-a-directory"
+    output_directory.mkdir()
+
+    assert main(
+        [
+            "convert",
+            "--client",
+            "generic",
+            "--config",
+            path,
+            "--out",
+            str(output_directory),
+        ]
+    ) == 1
+    error = capsys.readouterr().err
+    assert "Choose a file path instead of a directory, then retry" in error
+    assert output_directory.is_dir()
+
+
+def test_sync_partial_write_failure_names_safe_recovery(tmp_path, capsys, monkeypatch):
+    path = write_config(str(tmp_path / "config.json"), good_config())
+    out_dir = str(tmp_path / "dist")
+    real_write = cli_module._write_file
+    calls = 0
+
+    def fail_second_write(target, text):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        real_write(target, text)
+
+    monkeypatch.setattr(cli_module, "_write_file", fail_second_write)
+    code = main(
+        [
+            "sync",
+            "--config",
+            path,
+            "--client",
+            "generic",
+            "--client",
+            "vscode",
+            "--out-dir",
+            out_dir,
+        ]
+    )
+
+    assert code == 1
+    error = capsys.readouterr().err
+    assert "Free disk space or choose another output directory, then retry" in error
+    assert "1 file(s) were written before sync stopped" in error
+    assert os.path.exists(os.path.join(out_dir, "generic", "mcpServers.json"))
+    assert not os.path.exists(os.path.join(out_dir, "vscode", "mcp.json"))
+
+
+def test_atomic_write_preserves_previous_file_when_replace_fails(
+    tmp_path, monkeypatch
+):
+    output = tmp_path / "config.json"
+    output.write_text("previous\n", encoding="utf-8")
+
+    def fail_replace(source, target):
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(cli_module.os, "replace", fail_replace)
+    with pytest.raises(OSError):
+        cli_module._write_file(str(output), "replacement\n")
+
+    assert output.read_text(encoding="utf-8") == "previous\n"
+    assert list(tmp_path.iterdir()) == [output]
 
 
 def test_import_prints_canonical(tmp_path, capsys):
@@ -106,6 +290,29 @@ def test_import_writes_file(tmp_path):
 def test_import_unknown_client_returns_error(tmp_path):
     path = write_config(str(tmp_path / "x.json"), {"mcpServers": {}})
     assert main(["import", "--client", "emacs", "--in", path]) == 1
+
+
+def test_import_rejects_non_object_source_with_fix(tmp_path, capsys):
+    path = tmp_path / "client.json"
+    path.write_text("[]", encoding="utf-8")
+    assert main(["import", "--client", "generic", "--in", str(path)]) == 1
+    assert (
+        "Replace its server map with a JSON object, then retry"
+        in capsys.readouterr().err
+    )
+
+
+def test_import_rejects_empty_result_without_writing(tmp_path, capsys):
+    path = write_config(str(tmp_path / "client.json"), {})
+    output = tmp_path / "canonical.json"
+    assert main(
+        ["import", "--client", "generic", "--in", path, "--out", str(output)]
+    ) == 1
+    error = capsys.readouterr().err
+    assert "did not produce a valid canonical config" in error
+    assert "add at least one server definition" in error
+    assert "then retry" in error
+    assert not output.exists()
 
 
 def test_import_missing_file_returns_error():
@@ -139,6 +346,15 @@ def test_transfer_invalid_source_returns_error(tmp_path, capsys):
     code = main(["transfer", "--from", "cursor", "--to", "vscode", "--in", path])
     assert code == 1
     assert "valid canonical" in capsys.readouterr().err
+
+
+def test_transfer_non_object_source_returns_actionable_error(tmp_path, capsys):
+    path = tmp_path / "client.json"
+    path.write_text("[]", encoding="utf-8")
+    code = main(["transfer", "--from", "generic", "--to", "vscode", "--in", str(path)])
+    assert code == 1
+    error = capsys.readouterr().err
+    assert "replace the source server map with a JSON object, then retry" in error
 
 
 def test_merge_combines_files(tmp_path, capsys):
@@ -189,3 +405,4 @@ def test_list_clients(capsys):
 
 def test_no_subcommand_prints_help(capsys):
     assert main([]) == 1
+    assert "choose a command" in capsys.readouterr().err

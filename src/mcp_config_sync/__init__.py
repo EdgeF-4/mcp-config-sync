@@ -15,7 +15,7 @@ from .operations import (
 from .registry import UnknownClientError, available_clients, get_converter
 from .validate import Issue, validate_canonical
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "ConfigError",

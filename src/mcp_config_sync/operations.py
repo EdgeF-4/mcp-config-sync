@@ -20,7 +20,10 @@ class TransferError(Exception):
 
     def __init__(self, issues: list):
         self.issues = issues
-        super().__init__("the source file does not produce a valid canonical config")
+        super().__init__(
+            "the source file does not produce a valid canonical config; "
+            "fix the reported source entries, then retry"
+        )
 
 
 class MergeConflictError(Exception):
@@ -29,7 +32,10 @@ class MergeConflictError(Exception):
     def __init__(self, conflicts: list):
         self.conflicts = conflicts
         names = ", ".join(conflicts)
-        super().__init__(f"server names defined by more than one source: {names}")
+        super().__init__(
+            f"server names defined by more than one source: {names}; "
+            "choose the first or last conflict policy, then retry"
+        )
 
 
 @dataclass
@@ -59,7 +65,12 @@ def transfer(source_id: str, target_id: str, client_config: dict) -> TransferRes
     importer = get_converter(source_id)
     exporter = get_converter(target_id)
 
-    imported = importer.to_canonical(client_config)
+    try:
+        imported = importer.to_canonical(client_config)
+    except (AttributeError, TypeError) as exc:
+        raise TransferError(
+            ["$: replace the source server map with a JSON object, then retry"]
+        ) from exc
     issues = validate_canonical(imported.canonical)
     if issues:
         raise TransferError(issues)
@@ -87,10 +98,14 @@ def merge(configs: list, on_conflict: str = "error") -> MergeResult:
                 if name not in conflicts:
                     conflicts.append(name)
                 if on_conflict == "last":
-                    warnings.append(f"{name}: defined by more than one source; kept the last")
+                    warnings.append(
+                        f"{name}: defined by more than one source; kept the last"
+                    )
                     merged[name] = server
                 elif on_conflict == "first":
-                    warnings.append(f"{name}: defined by more than one source; kept the first")
+                    warnings.append(
+                        f"{name}: defined by more than one source; kept the first"
+                    )
                 # "error" leaves the earlier value in place and raises below.
             else:
                 merged[name] = server

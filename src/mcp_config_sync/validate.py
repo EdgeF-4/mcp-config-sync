@@ -35,7 +35,7 @@ def validate_canonical(config) -> list:
     """Return a list of :class:`Issue`. An empty list means the config is valid."""
 
     if not isinstance(config, dict):
-        return [Issue("$", "config root must be a JSON object")]
+        return [Issue("$", "use a JSON object at the document root")]
 
     issues: list = []
     _validate_version(config, issues)
@@ -47,30 +47,43 @@ def validate_canonical(config) -> list:
 def _validate_version(config: dict, issues: list) -> None:
     version = config.get("version")
     if version is None:
-        issues.append(Issue("version", "missing required field"))
+        issues.append(
+            Issue("version", f"add the required field with value {SCHEMA_VERSION!r}")
+        )
     elif not isinstance(version, str):
-        issues.append(Issue("version", "must be a string"))
+        issues.append(
+            Issue("version", f"change the value to the string {SCHEMA_VERSION!r}")
+        )
     elif version != SCHEMA_VERSION:
         issues.append(
-            Issue("version", f"unsupported value {version!r}, expected {SCHEMA_VERSION!r}")
+            Issue(
+                "version",
+                f"change unsupported value {version!r} to {SCHEMA_VERSION!r}",
+            )
         )
 
 
 def _validate_top_level_keys(config: dict, issues: list) -> None:
     for key in config:
         if key not in TOP_LEVEL_KEYS:
-            issues.append(Issue(key, "unknown top-level field"))
+            issues.append(Issue(key, "remove this unknown top-level field"))
 
 
 def _validate_servers(servers, issues: list) -> None:
     if servers is None:
-        issues.append(Issue("servers", "missing required field"))
+        issues.append(
+            Issue("servers", "add the required object and at least one server")
+        )
         return
     if not isinstance(servers, dict):
-        issues.append(Issue("servers", "must be a JSON object mapping names to servers"))
+        issues.append(
+            Issue(
+                "servers", "replace this value with an object mapping names to servers"
+            )
+        )
         return
     if not servers:
-        issues.append(Issue("servers", "must define at least one server"))
+        issues.append(Issue("servers", "add at least one server definition"))
         return
     for name, server in servers.items():
         _validate_server(name, server, issues)
@@ -80,19 +93,27 @@ def _validate_server(name: str, server, issues: list) -> None:
     base = f"servers.{name}"
 
     if not NAME_RE.match(name):
-        issues.append(Issue(base, "name must match [A-Za-z0-9_.-]+"))
+        issues.append(Issue(base, "rename this server to match [A-Za-z0-9_.-]+"))
 
     if not isinstance(server, dict):
-        issues.append(Issue(base, "must be a JSON object"))
+        issues.append(Issue(base, "replace this value with a JSON object"))
         return
 
     stype = server.get("type")
     if stype is None:
-        issues.append(Issue(f"{base}.type", "missing required field"))
+        issues.append(
+            Issue(
+                f"{base}.type",
+                f"add this field with one of: {', '.join(SERVER_TYPES)}",
+            )
+        )
         return
     if stype not in SERVER_TYPES:
         issues.append(
-            Issue(f"{base}.type", f"must be one of {', '.join(SERVER_TYPES)}")
+            Issue(
+                f"{base}.type",
+                f"change this value to one of: {', '.join(SERVER_TYPES)}",
+            )
         )
         return
 
@@ -107,20 +128,30 @@ def _validate_stdio(base: str, server: dict, issues: list) -> None:
 
     command = server.get("command")
     if command is None:
-        issues.append(Issue(f"{base}.command", "missing required field for a stdio server"))
+        issues.append(
+            Issue(
+                f"{base}.command", "add the executable command for this stdio server"
+            )
+        )
     elif not isinstance(command, str) or not command.strip():
-        issues.append(Issue(f"{base}.command", "must be a non-empty string"))
+        issues.append(
+            Issue(f"{base}.command", "replace this value with a non-empty string")
+        )
 
     args = server.get("args")
     if args is not None:
         if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
-            issues.append(Issue(f"{base}.args", "must be a list of strings"))
+            issues.append(
+                Issue(f"{base}.args", "replace this value with a list of strings")
+            )
 
     _validate_string_map(f"{base}.env", server.get("env"), issues)
 
     cwd = server.get("cwd")
     if cwd is not None and (not isinstance(cwd, str) or not cwd.strip()):
-        issues.append(Issue(f"{base}.cwd", "must be a non-empty string"))
+        issues.append(
+            Issue(f"{base}.cwd", "replace this value with a non-empty path string")
+        )
 
 
 def _validate_remote(base: str, server: dict, issues: list) -> None:
@@ -128,11 +159,13 @@ def _validate_remote(base: str, server: dict, issues: list) -> None:
 
     url = server.get("url")
     if url is None:
-        issues.append(Issue(f"{base}.url", "missing required field for a remote server"))
+        issues.append(Issue(f"{base}.url", "add the URL for this remote server"))
     elif not isinstance(url, str) or not url.strip():
-        issues.append(Issue(f"{base}.url", "must be a non-empty string"))
+        issues.append(
+            Issue(f"{base}.url", "replace this value with a non-empty URL string")
+        )
     elif not (url.startswith("http://") or url.startswith("https://")):
-        issues.append(Issue(f"{base}.url", "must start with http:// or https://"))
+        issues.append(Issue(f"{base}.url", "add an http:// or https:// scheme"))
 
     _validate_string_map(f"{base}.headers", server.get("headers"), issues)
 
@@ -141,14 +174,23 @@ def _validate_string_map(path: str, value, issues: list) -> None:
     if value is None:
         return
     if not isinstance(value, dict):
-        issues.append(Issue(path, "must be a JSON object of string values"))
+        issues.append(
+            Issue(path, "replace this value with a JSON object of string values")
+        )
         return
     for key, val in value.items():
         if not isinstance(val, str):
-            issues.append(Issue(f"{path}.{key}", "must be a string"))
+            issues.append(Issue(f"{path}.{key}", "replace this value with a string"))
 
 
-def _reject_unknown_keys(base: str, server: dict, allowed: frozenset, issues: list) -> None:
+def _reject_unknown_keys(
+    base: str, server: dict, allowed: frozenset, issues: list
+) -> None:
     for key in server:
         if key not in allowed:
-            issues.append(Issue(f"{base}.{key}", "unknown field for this server type"))
+            issues.append(
+                Issue(
+                    f"{base}.{key}",
+                    "remove this field; this server type does not use it",
+                )
+            )

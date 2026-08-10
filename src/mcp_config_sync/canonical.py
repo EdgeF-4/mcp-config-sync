@@ -23,9 +23,33 @@ def load_canonical(path: str) -> dict:
         with open(path, "r", encoding="utf-8") as handle:
             return json.load(handle)
     except FileNotFoundError as exc:
-        raise ConfigError(f"config file not found: {path}") from exc
+        raise ConfigError(
+            f"file not found: {path}. Check the path or create the file, then retry"
+        ) from exc
+    except IsADirectoryError as exc:
+        raise ConfigError(
+            f"expected a JSON file but found a directory: {path}. "
+            "Choose a JSON file path, then retry"
+        ) from exc
+    except PermissionError as exc:
+        raise ConfigError(
+            f"cannot read {path}: permission denied. "
+            "Grant read access or choose a readable file, then retry"
+        ) from exc
+    except UnicodeDecodeError as exc:
+        raise ConfigError(
+            f"file is not UTF-8 text: {path}. Convert it to UTF-8 JSON, then retry"
+        ) from exc
     except json.JSONDecodeError as exc:
-        raise ConfigError(f"config file is not valid JSON ({path}): {exc}") from exc
+        raise ConfigError(
+            f"file is not valid JSON ({path}): {exc}. "
+            f"Fix the JSON near line {exc.lineno}, column {exc.colno}, then retry"
+        ) from exc
+    except OSError as exc:
+        reason = exc.strerror or str(exc)
+        raise ConfigError(
+            f"cannot read {path}: {reason}. Check the path and file access, then retry"
+        ) from exc
 
 
 def permission_warnings(path: str) -> list:
@@ -38,7 +62,14 @@ def permission_warnings(path: str) -> list:
     if os.name != "posix":
         return []
 
-    mode = os.stat(path).st_mode
+    try:
+        mode = os.stat(path).st_mode
+    except OSError as exc:
+        reason = exc.strerror or str(exc)
+        return [
+            f"could not check permissions for {path}: {reason}; "
+            "check the path, then retry"
+        ]
     if mode & (stat.S_IRWXG | stat.S_IRWXO):
         return [
             f"{path} is readable by group or other users; "

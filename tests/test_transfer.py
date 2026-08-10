@@ -60,3 +60,9 @@ def test_transfer_raises_when_source_is_unusable():
     with pytest.raises(TransferError) as info:
         transfer("cursor", "vscode", client)
     assert info.value.issues
+
+
+def test_transfer_wraps_malformed_source_as_actionable_error():
+    with pytest.raises(TransferError) as info:
+        transfer("generic", "vscode", [])
+    assert "then retry" in str(info.value.issues[0])

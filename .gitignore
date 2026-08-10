@@ -3,9 +3,10 @@
 config.json
 
 # Generated client configs
-/dist/
+/generated/
 
 # Python
+/dist/
 __pycache__/
 *.py[cod]
 *.egg-info/

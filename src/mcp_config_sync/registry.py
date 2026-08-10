@@ -46,5 +46,6 @@ def get_converter(client_id: str) -> Converter:
     except KeyError:
         known = ", ".join(available_clients())
         raise UnknownClientError(
-            f"unknown client {client_id!r}; known clients: {known}"
+            f"unknown client {client_id!r}; choose one of: {known}. "
+            "Run 'mcp-config-sync list-clients' for path details, then retry"
         ) from None

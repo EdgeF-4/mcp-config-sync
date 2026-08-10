@@ -1,5 +1,11 @@
 # mcp-config-sync
 
+mcp-config-sync is a local CLI for developers and platform teams that configure
+the same MCP servers in several supported clients. It validates one canonical
+JSON document, compiles each client-specific shape, and checks generated files
+for drift, replacing repeated hand edits with one reviewable source and explicit
+warnings when a target cannot represent a field.
+
 Keep one canonical MCP server config and generate the client-specific files from
 it. Write your servers down once, then produce a correct config for Claude
 Desktop and the other clients listed below. It also writes a lossless generic
@@ -65,8 +71,8 @@ flowchart LR
     personal["personal.json"] -->|merge| out
 ```
 
-The canonical document is the only file you edit. The generated files are
-disposable: delete them and run `sync` again.
+The canonical document is the only file you edit. Generated files can always be
+recreated by running `sync` again.
 
 ## Supported clients
 
@@ -169,7 +175,8 @@ chmod 600 config.json          # the canonical file holds your tokens
 
 mcp-config-sync validate                       # check the file
 mcp-config-sync convert --client vscode --out client-config.json
-mcp-config-sync sync --out-dir dist            # write every client's config
+mcp-config-sync sync --out-dir generated       # write every client's config
+mcp-config-sync check --out-dir generated      # prove those files are current
 ```
 
 ## Run it with Docker
@@ -181,7 +188,7 @@ against whatever directory you mount:
 docker build -t mcp-config-sync .
 
 docker run --rm -v "$PWD:/work" mcp-config-sync validate
-docker run --rm -v "$PWD:/work" mcp-config-sync sync --out-dir dist
+docker run --rm -v "$PWD:/work" mcp-config-sync sync --out-dir generated
 docker run --rm -v "$PWD:/work" mcp-config-sync list-clients
 ```
 
@@ -208,8 +215,8 @@ mcp-config-sync validate --config config.json
 
 ```
 config.json is not valid:
-  servers.filesystem.command: missing required field for a stdio server
-  servers.company-api.url: must start with http:// or https://
+  servers.filesystem.command: add the executable command for this stdio server
+  servers.company-api.url: add an http:// or https:// scheme
 ```
 
 ### convert
@@ -224,21 +231,38 @@ mcp-config-sync convert --client vscode --out .vscode/mcp.json
 
 ### sync
 
-Write every client's config under `--out-dir` (default `dist`), one folder per
+Write every client's config under `--out-dir` (default `generated`), one folder per
 client. Pass `--client` one or more times to limit which ones.
 
 ```bash
-mcp-config-sync sync --out-dir dist
-mcp-config-sync sync --client cursor --client zed --out-dir dist
+mcp-config-sync sync --out-dir generated
+mcp-config-sync sync --client cursor --client zed --out-dir generated
 ```
 
 ```
-wrote dist/claude-desktop/claude_desktop_config.json
-wrote dist/cursor/mcp.json
-wrote dist/generic/mcpServers.json
-wrote dist/vscode/mcp.json
-wrote dist/windsurf/mcp_config.json
-wrote dist/zed/settings.json
+wrote generated/claude-desktop/claude_desktop_config.json
+wrote generated/cursor/mcp.json
+wrote generated/generic/mcpServers.json
+wrote generated/vscode/mcp.json
+wrote generated/windsurf/mcp_config.json
+wrote generated/zed/settings.json
+```
+
+Writes are staged beside their destination and replaced atomically. If a write
+fails, the last good version of that particular file remains intact. A batch can
+still stop after earlier targets were updated; the error reports how many were
+written and tells you to fix the path and rerun the same idempotent command.
+
+### check
+
+Compare the expected generated files with an output directory without changing
+anything. Exit status is `0` only when every selected file has current content
+and owner-only permissions on POSIX. Missing, stale, and unsafe files each print
+the exact repair command.
+
+```bash
+mcp-config-sync check --out-dir generated
+mcp-config-sync check --client generic --client vscode --out-dir generated
 ```
 
 ### import
@@ -307,6 +331,161 @@ files can contain copies of the same values. Because of that:
 - The tool does not resolve environment variables. A literal variable reference
   is passed through only when the target client supports that syntax.
 
+## Boundaries and who should not use it
+
+- It does not discover running servers, start them, or test whether their
+  commands and URLs are reachable. It validates document structure only.
+- It does not write into live application settings. `sync` writes a reviewable
+  output directory; you decide when and how to deploy those files.
+- It does not fetch secrets from a vault or resolve environment variables.
+  Values are copied literally when the target format can represent them.
+- It does not preserve client-specific fields outside the documented canonical
+  schema. Known losses produce warnings, but unmodeled extensions are outside
+  the contract, so compare the source when it contains custom fields.
+- It does not resolve concurrent edits or merge JSON structurally beyond named
+  canonical servers. A duplicate server name needs an explicit conflict policy.
+- Do not use it if one client is your only source of truth, if you need a
+  background watcher, or if a general dotfile manager already owns deployment.
+
+Install the exact test tools from `pyproject.toml`, then run focused boundary
+tests directly:
+
+```bash
+python3 -m pip install -e ".[dev]"
+python3 -m pytest -q \
+  tests/test_transfer.py::test_transfer_raises_when_source_is_unusable \
+  tests/test_generic.py::test_full_round_trip_is_lossless \
+  tests/test_validate.py::test_collects_multiple_issues_at_once
+```
+
+## Design decision: compiler, not dotfile manager
+
+The deliberate choice is to compile one small, strict schema into known client
+formats and stop at an output directory. The obvious alternative is a general
+dotfile synchronizer that discovers files, templates host profiles, manages
+secrets, and writes directly into application settings. That alternative has a
+larger blast radius and can hide lossy format conversion inside deployment.
+
+The cost of this choice is manual deployment and no profiles, watcher, vault
+integration, or arbitrary JSON merge. In return, conversion is deterministic,
+has no runtime dependencies, names every known loss, and can be checked without
+writing. This narrow boundary is why the tool is a compiler rather than another
+machine bootstrapper.
+
+The tests exercise the stated tradeoff:
+
+```bash
+python3 -m pytest -q \
+  tests/test_generic.py::test_full_round_trip_is_lossless \
+  tests/test_cli.py::test_check_reports_missing_then_current_output \
+  tests/test_cli.py::test_atomic_write_preserves_previous_file_when_replace_fails
+```
+
+## Troubleshooting and failure drills
+
+These drills are safe to run in a checkout. Each shows the emitted error, its
+cause, and the recovery command.
+
+### The canonical file is missing
+
+```bash
+mcp-config-sync validate --config missing.json
+```
+
+Error: `file not found: missing.json`. Cause: the path is wrong or the canonical
+file has not been created. Fix:
+
+```bash
+cp config.example.json missing.json
+chmod 600 missing.json
+mcp-config-sync validate --config missing.json
+```
+
+### The file is malformed JSON
+
+```bash
+printf '{"version":' > broken.json
+mcp-config-sync validate --config broken.json
+```
+
+Error: `file is not valid JSON`, with a line and column. Cause: an incomplete
+edit or JSON syntax error. Replace it with valid JSON, then retry:
+
+```bash
+cp config.example.json broken.json
+chmod 600 broken.json
+mcp-config-sync validate --config broken.json
+```
+
+### Two sources define the same server
+
+```bash
+cp config.example.json first.json
+cp config.example.json second.json
+mcp-config-sync merge first.json second.json
+```
+
+Error: `server names defined by more than one source`. Cause: the default policy
+refuses to guess which source wins. Review both files, then choose explicitly:
+
+```bash
+mcp-config-sync merge first.json second.json --on-conflict first
+# or use --on-conflict last after reviewing the later source
+```
+
+### A sync stops after writing some targets
+
+```bash
+FAILURE_DIR="$(mktemp -d)"
+mkdir -p "$FAILURE_DIR/out/vscode/mcp.json"
+mcp-config-sync sync --client generic --client vscode \
+  --config config.example.json --out-dir "$FAILURE_DIR/out"
+```
+
+Error: `cannot write`, followed by the count already written. Cause: the target
+path is occupied by a directory. Move it aside and rerun the same command;
+atomic replacement keeps any previous file intact:
+
+```bash
+mv "$FAILURE_DIR/out/vscode/mcp.json" "$FAILURE_DIR/wrong-path"
+mcp-config-sync sync --client generic --client vscode \
+  --config config.example.json --out-dir "$FAILURE_DIR/out"
+```
+
+## Dependency policy
+
+The application has no runtime packages outside Python's standard library.
+Build and test tools are exact pins in `pyproject.toml`: setuptools `84.0.0`,
+build `1.5.0`, and pytest `9.1.1`. Those were the current releases verified on
+10 August 2026, so no dependency is held back. The container uses the current
+Python 3.12 slim image by immutable digest and pip `26.2.1` in its build stage.
+The final image contains the runtime and application only; it removes pip and
+its vendored build libraries because configuration conversion does not need a
+package installer at runtime. The optional audit command installs the current
+pip-audit `2.10.1` release explicitly rather than floating to a future version.
+
+Prove the runtime image omits the installer:
+
+```bash
+docker run --rm --entrypoint python mcp-config-sync -c \
+  "import importlib.util; assert importlib.util.find_spec('pip') is None"
+```
+
+Verify the declared dependency set and audit it with:
+
+```bash
+python3 -m pip install "pip-audit==2.10.1"
+python3 - <<'PY'
+from importlib.metadata import requires
+
+declared = requires("mcp-config-sync") or []
+print([item for item in declared if "extra ==" not in item])
+PY
+pip-audit .
+PURELIB="$(python3 -c 'import sysconfig; print(sysconfig.get_paths()[\"purelib\"])')"
+pip-audit --path "$PURELIB"
+```
+
 ## Verify a checkout
 
 ```bash
@@ -315,7 +494,7 @@ python3 -m venv .venv
 python3 -m pip install --upgrade pip
 python3 -m pip install -e ".[dev]"
 python3 -m pytest -q
-python3 -m build
+python3 -m build --no-isolation
 ```
 
 ## Project layout
@@ -328,7 +507,8 @@ src/mcp_config_sync/
   converters/      one module per client, each works in both directions
   operations.py    transfer (round-trip) and merge
   registry.py      where clients register
-  cli.py           validate, convert, sync, import, transfer, merge, list-clients
+  cli.py           validate, convert, sync, check, import, transfer, merge,
+                   and list-clients
 tests/             the test suite
 config.example.json
 Dockerfile         a Python container for the CLI
