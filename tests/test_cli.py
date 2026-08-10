@@ -2,6 +2,7 @@
 
 import json
 import os
+import stat
 
 from mcp_config_sync.cli import main
 
@@ -54,6 +55,8 @@ def test_convert_writes_file(tmp_path):
     assert main(["convert", "--client", "vscode", "--config", path, "--out", out]) == 0
     parsed = json.loads(open(out, encoding="utf-8").read())
     assert "servers" in parsed
+    if os.name == "posix":
+        assert stat.S_IMODE(os.stat(out).st_mode) == 0o600
 
 
 def test_convert_unknown_client_returns_error(tmp_path):
@@ -69,6 +72,17 @@ def test_sync_writes_every_client(tmp_path):
     vscode = os.path.join(out_dir, "vscode", "mcp.json")
     assert os.path.exists(claude)
     assert os.path.exists(vscode)
+
+
+def test_sync_outputs_are_private(tmp_path):
+    path = write_config(str(tmp_path / "config.json"), good_config())
+    out_dir = str(tmp_path / "dist")
+    assert main(
+        ["sync", "--config", path, "--client", "generic", "--out-dir", out_dir]
+    ) == 0
+    output = os.path.join(out_dir, "generic", "mcpServers.json")
+    if os.name == "posix":
+        assert stat.S_IMODE(os.stat(output).st_mode) == 0o600
 
 
 def test_import_prints_canonical(tmp_path, capsys):

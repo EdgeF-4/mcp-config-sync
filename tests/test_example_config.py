@@ -59,10 +59,10 @@ def test_example_converts_to_windsurf(repo_root):
 def test_example_converts_to_zed(repo_root):
     result = ZedConverter().convert(load_example(repo_root))
     servers = result.config["context_servers"]
-    # The remote server is skipped; the two local ones carry over.
-    assert set(servers) == {"filesystem", "fetch"}
-    assert servers["filesystem"]["source"] == "custom"
-    assert any("company-api" in warning for warning in result.warnings)
+    assert set(servers) == {"filesystem", "fetch", "company-api"}
+    assert servers["filesystem"]["command"] == "npx"
+    assert servers["company-api"]["url"] == "https://mcp.example.com/v1"
+    assert result.warnings == []
 
 
 def test_example_converts_to_generic(repo_root):

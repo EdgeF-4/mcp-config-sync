@@ -12,27 +12,33 @@ def test_top_level_key_is_context_servers():
     assert set(result.config) == {"context_servers"}
 
 
-def test_stdio_marks_source_custom():
+def test_stdio_uses_current_flat_shape():
     result = convert(
         {"fs": {"type": "stdio", "command": "npx", "args": ["-y", "server"]}}
     )
     assert result.config["context_servers"]["fs"] == {
-        "source": "custom",
         "command": "npx",
         "args": ["-y", "server"],
     }
 
 
-def test_remote_is_skipped_with_warning():
+def test_remote_maps_to_url_and_headers():
     result = convert(
         {
             "fs": {"type": "stdio", "command": "npx"},
-            "api": {"type": "http", "url": "https://mcp.example.com"},
+            "api": {
+                "type": "http",
+                "url": "https://mcp.example.com",
+                "headers": {"Authorization": "Bearer example"},
+            },
         }
     )
-    assert "api" not in result.config["context_servers"]
+    assert result.config["context_servers"]["api"] == {
+        "url": "https://mcp.example.com",
+        "headers": {"Authorization": "Bearer example"},
+    }
     assert "fs" in result.config["context_servers"]
-    assert any("api" in w for w in result.warnings)
+    assert result.warnings == []
 
 
 def test_cwd_is_dropped_with_warning():
@@ -74,6 +80,24 @@ def test_imports_older_nested_command():
         "args": ["-y", "server"],
         "env": {"K": "v"},
     }
+
+
+def test_imports_remote_url_and_headers():
+    client = {
+        "context_servers": {
+            "api": {
+                "url": "https://mcp.example.com",
+                "headers": {"Authorization": "Bearer example"},
+            }
+        }
+    }
+    result = ZedConverter().to_canonical(client)
+    assert result.canonical["servers"]["api"] == {
+        "type": "http",
+        "url": "https://mcp.example.com",
+        "headers": {"Authorization": "Bearer example"},
+    }
+    assert any("assumed 'http'" in warning for warning in result.warnings)
 
 
 def test_stdio_round_trip_is_lossless():

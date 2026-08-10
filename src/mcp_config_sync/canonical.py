@@ -1,8 +1,8 @@
 """Load the canonical config from disk and guard the secret file.
 
-The canonical document doubles as the place I keep tokens (inside ``env`` and
-``headers``), so the real file (``config.json``) is gitignored and meant to be
-``chmod 600``. The loader warns if that file is readable by anyone else.
+The canonical document can hold tokens inside ``env`` and ``headers``, so the
+real file (``config.json``) is gitignored and meant to be ``chmod 600``. The
+loader warns if that file is readable by anyone else.
 """
 
 from __future__ import annotations

@@ -2,40 +2,39 @@
 
 Keep one canonical MCP server config and generate the client-specific files from
 it. Write your servers down once, then produce a correct config for Claude
-Desktop, VS Code, Cursor, Windsurf, Zed, and any other client that reads an
-`mcpServers` file, without copying JSON between tools by hand.
+Desktop and the other clients listed below. It also writes a lossless generic
+interchange file, without making assumptions about unlisted clients.
 
 It also works the other way: import an existing client file back into the
 canonical shape, move a setup straight from one client to another, and merge a
 shared config with your own.
 
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue)
-![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue)
+![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
 ![Runtime dependencies: none](https://img.shields.io/badge/runtime%20dependencies-none-brightgreen)
 
-## Why I built this
+[Install and generate all client files](#install)
 
-I ran the same handful of MCP servers in more than one tool. Every client wants
-a slightly different file, in a slightly different place, with a slightly
-different shape, so each time I added a server or rotated a token I edited two or
-three JSON files and usually got one of them wrong. The shapes are close enough
-to look the same and different enough to break:
+## Who it is for
+
+This is for developers and platform teams that use the same MCP servers in
+several supported clients. It replaces repeated hand edits with one validated
+source file, explicit conversion warnings, and reproducible generated configs.
+
+## The configuration drift problem
+
+Client files use similar but incompatible keys, paths, and server shapes:
 
 - The top-level key is `mcpServers` in Claude Desktop, Cursor, and Windsurf, but
   `servers` in VS Code and `context_servers` in Zed.
 - A remote server's address is `url` in most clients but `serverUrl` in Windsurf.
 - VS Code labels every server with an explicit `type`; Claude Desktop has no
-  `type` field at all; Zed needs `"source": "custom"` or it silently ignores the
-  entry.
+  `type` field at all; other clients infer transport from `command` or `url`.
 - Some clients run remote servers, some run local processes only. A field one
   client respects (`cwd`) is dropped by another.
 
-So a value copied from one file into another is often subtly wrong, and the tool
-just ignores the broken entry. I wanted a single source of truth I could
-validate once and project out to every client, with a loud warning whenever a
-target cannot represent something rather than a silent drop. That is all this
-does, and it tries to do it well: clear errors, no surprises, and no secrets in
-places they should not be.
+Those differences are easy to miss in copied JSON. This tool validates the
+canonical shape first and names any field that a target must drop.
 
 ## How it works
 
@@ -77,13 +76,13 @@ disposable: delete them and run `sync` again.
 | VS Code        | `mcp.json`                   | `servers`         | `url`        | yes (http, sse)     | yes         |
 | Cursor         | `mcp.json`                   | `mcpServers`      | `url`        | yes (http, sse)     | no          |
 | Windsurf       | `mcp_config.json`            | `mcpServers`      | `serverUrl`  | yes (http, sse)     | no          |
-| Zed            | `settings.json`              | `context_servers` | none         | no                  | no          |
+| Zed            | `settings.json`              | `context_servers` | `url`        | yes                 | no          |
 | Generic        | `mcpServers.json`            | `mcpServers`      | `url`        | yes (http, sse)     | yes         |
 
 Every column in that table is a place a hand-copied value goes wrong. The
 generic target keeps every field, including the transport `type` and `cwd`, so
-it round-trips through this tool without loss and is a safe thing to hand to a
-client not listed above.
+it round-trips through this tool without loss. Treat it as an interchange file;
+check an unlisted client's documentation before using it directly.
 
 ## Why this beats editing each file by hand
 
@@ -92,12 +91,12 @@ client not listed above.
   path to the problem (for example `servers.filesystem.command`) before any
   client file is written.
 - **No silent drops.** When a target cannot represent a server (Claude Desktop
-  and Zed run local servers only) or a field (Cursor and Windsurf have no working
-  directory), it is skipped or dropped with a warning that names what was lost,
+  uses local servers in its file config) or a field (Cursor and Windsurf have no
+  working directory), it is skipped or dropped with a warning that names what was lost,
   instead of vanishing quietly the way a hand edit does.
-- **One place for tokens.** Your tokens live in the single canonical file, not
-  scattered across four client files you then have to keep in sync and remember
-  to keep private.
+- **One source to manage.** Secret values or client-native variable references
+  start in the canonical file. Generated files can contain copied secret values,
+  so file outputs are owner-only on POSIX and must remain untracked.
 - **Adopt and move setups.** `import` pulls an existing client file into the
   canonical shape, and `transfer` moves a setup from one client to another in a
   single step. Switching editors does not mean retyping your servers.
@@ -145,12 +144,21 @@ See `config.example.json` for a fuller starting point.
 ```bash
 git clone https://github.com/EdgeF-4/mcp-config-sync.git
 cd mcp-config-sync
-pip install -e .
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install --upgrade pip
+python3 -m pip install -e .
 ```
 
-That installs the `mcp-config-sync` command. If you would rather not install,
-run it as a module from the repo root with `python -m mcp_config_sync ...`. There
-are no runtime dependencies; it is the standard library only.
+That installs the `mcp-config-sync` command in an isolated environment. To run
+straight from the repo without installing, prefix the module command with the
+source directory:
+
+```bash
+PYTHONPATH=src python3 -m mcp_config_sync --help
+```
+
+There are no runtime dependencies; the application uses the standard library.
 
 ## Quick start
 
@@ -160,7 +168,7 @@ chmod 600 config.json          # the canonical file holds your tokens
 # edit config.json: add your servers and real tokens
 
 mcp-config-sync validate                       # check the file
-mcp-config-sync convert --client vscode        # print one client's config
+mcp-config-sync convert --client vscode --out client-config.json
 mcp-config-sync sync --out-dir dist            # write every client's config
 ```
 
@@ -177,8 +185,8 @@ docker run --rm -v "$PWD:/work" mcp-config-sync sync --out-dir dist
 docker run --rm -v "$PWD:/work" mcp-config-sync list-clients
 ```
 
-The image holds the tool and nothing else. Your `config.json` stays on your
-machine and is read through the mount, so tokens are never baked into a layer
+The image contains the Python runtime and this tool. Your `config.json` stays on
+your machine and is read through the mount, so tokens are never baked into a layer
 (`.dockerignore` keeps it out of the build context too). On Linux, add
 `--user "$(id -u):$(id -g)"` so the files `sync` writes are owned by you rather
 than root.
@@ -283,16 +291,32 @@ mcp-config-sync list-clients
 
 ## Secrets and file permissions
 
-The canonical file doubles as where your tokens live, inside `env` and
-`headers`. Because of that:
+The canonical file can hold tokens inside `env` and `headers`. Generated client
+files can contain copies of the same values. Because of that:
 
 - `config.json` is gitignored. Commit `config.example.json` instead, with
   placeholder values.
 - Keep it private with `chmod 600 config.json`. The tool warns you whenever it
   reads a config that other users can read, and reminds you to lock down any
   canonical file it writes.
-- Tokens stay in this one file. There is no `.env` and nothing is read from the
-  environment.
+- Files written by `convert`, `sync`, `import`, `transfer`, and `merge` are
+  created with mode `600` on POSIX. Keep generated directories out of version
+  control even with that protection.
+- `convert` without `--out` prints the generated JSON. Do not use that form in a
+  terminal or log collector when the config contains secret values.
+- The tool does not resolve environment variables. A literal variable reference
+  is passed through only when the target client supports that syntax.
+
+## Verify a checkout
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install --upgrade pip
+python3 -m pip install -e ".[dev]"
+python3 -m pytest -q
+python3 -m build
+```
 
 ## Project layout
 
@@ -307,7 +331,7 @@ src/mcp_config_sync/
   cli.py           validate, convert, sync, import, transfer, merge, list-clients
 tests/             the test suite
 config.example.json
-Dockerfile         a containerized copy of the CLI, nothing else inside
+Dockerfile         a Python container for the CLI
 ```
 
 ## Adding a client
@@ -315,9 +339,9 @@ Dockerfile         a containerized copy of the CLI, nothing else inside
 Each converter is one small module under `converters/` that subclasses
 `Converter`: set `client_id`, `display_name`, and `output_filename`, implement
 `convert` (canonical to client) and `to_canonical` (client back to canonical),
-then register the class in `registry.py`. The canonical shape and the validator
-are shared, so a new client cannot drift from the format the rest of the tool
-agrees on. Shared import inference for `mcpServers`-style files lives in
+then register the class in `registry.py`. The shared canonical shape and
+validator reduce format drift between converters. Shared import inference for
+`mcpServers`-style files lives in
 `converters/_helpers.py`.
 
 ## Roadmap

@@ -62,11 +62,11 @@ fi
 echo "    clean"
 
 echo "==> Building the distribution"
-if python3 -m build >/dev/null 2>&1; then
-  echo "    built sdist and wheel under dist/"
-else
-  echo "    skipped: 'python3 -m build' is not available (pip install build)"
+if ! python3 -m build >/dev/null; then
+  echo "distribution build failed; install the development dependencies" >&2
+  exit 1
 fi
+echo "    built sdist and wheel under dist/"
 
 BRANCH="$(git rev-parse --abbrev-ref HEAD)"
 

@@ -15,7 +15,7 @@ def test_transfer_claude_desktop_to_vscode():
     }
 
 
-def test_transfer_cursor_to_zed_skips_remote():
+def test_transfer_cursor_to_zed_keeps_remote():
     client = {
         "mcpServers": {
             "fs": {"command": "npx"},
@@ -23,8 +23,11 @@ def test_transfer_cursor_to_zed_skips_remote():
         }
     }
     result = transfer("cursor", "zed", client)
-    assert set(result.config["context_servers"]) == {"fs"}
-    assert any("api" in w for w in result.warnings)
+    assert set(result.config["context_servers"]) == {"fs", "api"}
+    assert result.config["context_servers"]["api"] == {
+        "url": "https://mcp.example.com"
+    }
+    assert any("assumed" in warning for warning in result.warnings)
 
 
 def test_transfer_collects_warnings_from_both_halves():

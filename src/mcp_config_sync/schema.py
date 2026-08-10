@@ -1,6 +1,6 @@
 """Canonical MCP config schema.
 
-One canonical document describes every MCP server I want to run. Each client
+One canonical document describes a set of MCP servers. Each supported client
 (Claude Desktop, VS Code, and others) then gets generated from it. This module
 holds the shape of that canonical document in one place so the validator and the
 converters never drift apart.

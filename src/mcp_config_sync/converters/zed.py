@@ -1,11 +1,9 @@
 """Converter for Zed.
 
 Zed keeps MCP (context) servers in its ``settings.json`` under a top-level
-``context_servers`` object. A manually added server is marked ``"source":
-"custom"`` and otherwise looks like a local process: ``command``, ``args`` and
-``env``. Zed runs these as local processes, so remote (http or sse) servers are
-skipped with a warning, and there is no working directory field, so ``cwd`` is
-dropped with a warning.
+``context_servers`` object. A local server carries ``command``, ``args`` and
+``env``. A remote server carries ``url`` and optional ``headers``. There is no
+working directory field, so ``cwd`` is dropped with a warning.
 
 On import this also understands Zed's older shape, where the command was nested
 as ``{"command": {"path": ..., "args": ..., "env": ...}}``.
@@ -13,8 +11,8 @@ as ``{"command": {"path": ..., "args": ..., "env": ...}}``.
 
 from __future__ import annotations
 
-from ..schema import STDIO
-from ._helpers import stdio_from_entry
+from ..schema import HTTP, STDIO
+from ._helpers import remote_from, stdio_from_entry
 from .base import ConversionResult, Converter, ImportResult
 
 
@@ -29,13 +27,13 @@ class ZedConverter(Converter):
 
         for name, server in canonical.get("servers", {}).items():
             if server.get("type") != STDIO:
-                warnings.append(
-                    f"{name}: Zed runs local context servers only; "
-                    f"remote '{server.get('type')}' server skipped"
-                )
+                entry = {"url": server["url"]}
+                if server.get("headers"):
+                    entry["headers"] = dict(server["headers"])
+                servers[name] = entry
                 continue
 
-            entry = {"source": "custom", "command": server["command"]}
+            entry = {"command": server["command"]}
             if server.get("args"):
                 entry["args"] = list(server["args"])
             if server.get("env"):
@@ -67,8 +65,14 @@ class ZedConverter(Converter):
                 )
             elif isinstance(command, str):
                 servers[name] = stdio_from_entry(entry)
+            elif entry.get("url"):
+                servers[name] = remote_from(entry["url"], HTTP, entry.get("headers"))
+                warnings.append(
+                    f"{name}: remote transport not stated by the source; "
+                    f"assumed '{HTTP}'"
+                )
             else:
-                warnings.append(f"{name}: entry has no 'command'; skipped")
+                warnings.append(f"{name}: entry has neither 'command' nor 'url'; skipped")
 
         return self._wrap(servers, warnings)
 
