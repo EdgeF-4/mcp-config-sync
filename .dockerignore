@@ -1,0 +1,11 @@
+.git
+.pytest_cache
+__pycache__
+*.egg-info
+build
+dist
+generated
+.venv
+venv
+# The real canonical config holds tokens. It must never enter a build context.
+config.json

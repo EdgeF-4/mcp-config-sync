@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools==84.0.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mcp-config-sync"
+version = "0.2.0"
+description = "Keep one canonical MCP server config and generate client-specific files from it."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+authors = [{ name = "EdgeF-4" }]
+keywords = [
+  "mcp",
+  "model-context-protocol",
+  "config",
+  "claude",
+  "vscode",
+  "cursor",
+  "windsurf",
+  "zed",
+]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Operating System :: OS Independent",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["build==1.5.0", "pytest==9.1.1", "setuptools==84.0.0"]
+
+[project.scripts]
+mcp-config-sync = "mcp_config_sync.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
