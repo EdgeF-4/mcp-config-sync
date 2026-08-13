@@ -406,3 +406,33 @@ def test_list_clients(capsys):
 def test_no_subcommand_prints_help(capsys):
     assert main([]) == 1
     assert "choose a command" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "arguments, recovery_command",
+    [
+        (["not-a-command"], "mcp-config-sync --help"),
+        (["--not-an-option"], "mcp-config-sync --help"),
+        (["convert"], "mcp-config-sync convert --help"),
+        (["import", "--client", "generic"], "mcp-config-sync import --help"),
+        (["transfer", "--from", "generic"], "mcp-config-sync transfer --help"),
+    ],
+)
+def test_argument_errors_name_the_recovery_command(
+    arguments, recovery_command, capsys
+):
+    with pytest.raises(SystemExit) as exc:
+        main(arguments)
+
+    assert exc.value.code == 2
+    error = capsys.readouterr().err
+    assert recovery_command in error
+    assert "correct the arguments, then retry" in error
+
+
+def test_validation_summary_names_the_next_action(tmp_path, capsys):
+    bad = {"version": "1", "servers": {"x": {"type": "stdio"}}}
+    path = write_config(str(tmp_path / "config.json"), bad)
+
+    assert main(["validate", "--config", path]) == 1
+    assert "Fix the entries listed below" in capsys.readouterr().err

@@ -47,7 +47,10 @@ class VSCodeConverter(Converter):
 
         for name, entry in client_config.get("servers", {}).items():
             if not isinstance(entry, dict):
-                warnings.append(f"{name}: entry is not an object; skipped")
+                warnings.append(
+                    f"{name}: entry is not an object; skipped. "
+                    "Replace it with an object containing 'command' or 'url', then retry"
+                )
                 continue
             stype = entry.get("type")
             if stype == STDIO or (stype is None and "command" in entry):
@@ -57,20 +60,22 @@ class VSCodeConverter(Converter):
                 if stype not in (HTTP, "sse"):
                     warnings.append(
                         f"{name}: remote transport not stated by the source; "
-                        f"assumed '{HTTP}'"
+                        f"assumed '{HTTP}'. Set type to 'http' or 'sse' in the "
+                        "canonical output before deploying"
                     )
                 servers[name] = remote_from(
                     entry.get("url"), server_type, entry.get("headers")
                 )
             else:
                 warnings.append(
-                    f"{name}: entry has neither 'command' nor 'url'; skipped"
+                    f"{name}: entry has neither 'command' nor 'url'; skipped. "
+                    "Add one of those fields to the source entry, then retry"
                 )
 
         if "inputs" in client_config:
             warnings.append(
                 "VS Code 'inputs' (prompted variables) are not imported; "
-                "set the resolved values in the canonical config"
+                "set the resolved values in the canonical config before deploying"
             )
 
         return self._wrap(servers, warnings)

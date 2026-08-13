@@ -45,6 +45,7 @@ def test_cwd_is_dropped_with_warning():
     result = convert({"fs": {"type": "stdio", "command": "npx", "cwd": "/work"}})
     assert "cwd" not in result.config["context_servers"]["fs"]
     assert any("cwd" in w for w in result.warnings)
+    assert all("choose a target" in w.lower() for w in result.warnings)
 
 
 def test_imports_modern_flat_command():
@@ -98,6 +99,7 @@ def test_imports_remote_url_and_headers():
         "headers": {"Authorization": "Bearer example"},
     }
     assert any("assumed 'http'" in warning for warning in result.warnings)
+    assert all("before deploying" in warning for warning in result.warnings)
 
 
 def test_stdio_round_trip_is_lossless():

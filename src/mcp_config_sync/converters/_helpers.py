@@ -58,7 +58,10 @@ def server_from_mcp_entry(name: str, entry):
     """
 
     if not isinstance(entry, dict):
-        return None, [f"{name}: entry is not an object; skipped"]
+        return None, [
+            f"{name}: entry is not an object; skipped. "
+            "Replace it with an object containing 'command' or a server URL, then retry"
+        ]
 
     if "command" in entry:
         return stdio_from_entry(entry), []
@@ -70,8 +73,12 @@ def server_from_mcp_entry(name: str, entry):
         warnings = []
         if declared not in (HTTP, "sse"):
             warnings.append(
-                f"{name}: remote transport not stated by the source; assumed '{HTTP}'"
+                f"{name}: remote transport not stated by the source; assumed '{HTTP}'. "
+                "Set type to 'http' or 'sse' in the canonical output before deploying"
             )
         return remote_from(url, server_type, entry.get("headers")), warnings
 
-    return None, [f"{name}: entry has neither 'command' nor a server URL; skipped"]
+    return None, [
+        f"{name}: entry has neither 'command' nor a server URL; skipped. "
+        "Add one of those fields to the source entry, then retry"
+    ]

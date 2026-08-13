@@ -99,12 +99,14 @@ def merge(configs: list, on_conflict: str = "error") -> MergeResult:
                     conflicts.append(name)
                 if on_conflict == "last":
                     warnings.append(
-                        f"{name}: defined by more than one source; kept the last"
+                        f"{name}: defined by more than one source; kept the last. "
+                        "Review the selected definition before deploying"
                     )
                     merged[name] = server
                 elif on_conflict == "first":
                     warnings.append(
-                        f"{name}: defined by more than one source; kept the first"
+                        f"{name}: defined by more than one source; kept the first. "
+                        "Review the selected definition before deploying"
                     )
                 # "error" leaves the earlier value in place and raises below.
             else:

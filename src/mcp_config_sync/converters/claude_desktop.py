@@ -26,7 +26,8 @@ class ClaudeDesktopConverter(Converter):
             if server.get("type") != STDIO:
                 warnings.append(
                     f"{name}: Claude Desktop's config runs local servers only; "
-                    f"remote '{server.get('type')}' server skipped"
+                    f"remote '{server.get('type')}' server skipped. "
+                    "Choose a remote-capable target or remove this server, then retry"
                 )
                 continue
 
@@ -37,7 +38,8 @@ class ClaudeDesktopConverter(Converter):
                 entry["env"] = dict(server["env"])
             if server.get("cwd"):
                 warnings.append(
-                    f"{name}: Claude Desktop ignores 'cwd'; field dropped"
+                    f"{name}: Claude Desktop ignores 'cwd'; field dropped. "
+                    "Run the command from its required directory or choose a target that keeps cwd"
                 )
             servers[name] = entry
 

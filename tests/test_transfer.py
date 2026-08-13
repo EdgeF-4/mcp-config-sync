@@ -28,6 +28,7 @@ def test_transfer_cursor_to_zed_keeps_remote():
         "url": "https://mcp.example.com"
     }
     assert any("assumed" in warning for warning in result.warnings)
+    assert all("before deploying" in warning for warning in result.warnings)
 
 
 def test_transfer_collects_warnings_from_both_halves():

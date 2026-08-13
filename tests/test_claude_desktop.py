@@ -41,6 +41,7 @@ def test_cwd_is_dropped_with_warning():
     result = convert({"fs": {"type": "stdio", "command": "npx", "cwd": "/tmp"}})
     assert "cwd" not in result.config["mcpServers"]["fs"]
     assert any("cwd" in w for w in result.warnings)
+    assert all("choose a target" in w.lower() for w in result.warnings)
 
 
 def test_remote_server_is_skipped_with_warning():
@@ -53,6 +54,7 @@ def test_remote_server_is_skipped_with_warning():
     assert "api" not in result.config["mcpServers"]
     assert "fs" in result.config["mcpServers"]
     assert any("api" in w for w in result.warnings)
+    assert all("then retry" in w for w in result.warnings)
 
 
 def test_optional_fields_are_omitted_when_absent():

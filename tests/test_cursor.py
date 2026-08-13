@@ -34,6 +34,7 @@ def test_cwd_is_dropped_with_warning():
     result = convert({"fs": {"type": "stdio", "command": "npx", "cwd": "/work"}})
     assert "cwd" not in result.config["mcpServers"]["fs"]
     assert any("cwd" in w for w in result.warnings)
+    assert all("choose a target" in w.lower() for w in result.warnings)
 
 
 def test_remote_maps_to_url_and_headers():

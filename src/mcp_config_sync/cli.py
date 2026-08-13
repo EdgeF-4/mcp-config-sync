@@ -34,6 +34,19 @@ from .validate import validate_canonical
 DEFAULT_CONFIG = "config.json"
 
 
+class _ActionableArgumentParser(argparse.ArgumentParser):
+    """Add a recovery command to every command-line syntax error."""
+
+    def error(self, message: str) -> None:
+        self.print_usage(sys.stderr)
+        print(
+            f"{self.prog}: error: {message}. "
+            f"Run '{self.prog} --help', correct the arguments, then retry",
+            file=sys.stderr,
+        )
+        raise SystemExit(2)
+
+
 def main(argv=None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -45,11 +58,13 @@ def main(argv=None) -> int:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = _ActionableArgumentParser(
         prog="mcp-config-sync",
         description="Keep one canonical MCP config and generate client files from it.",
     )
-    subparsers = parser.add_subparsers(dest="command")
+    subparsers = parser.add_subparsers(
+        dest="command", parser_class=_ActionableArgumentParser
+    )
 
     validate_parser = subparsers.add_parser(
         "validate", help="check the canonical config"
@@ -177,7 +192,11 @@ def _load_and_validate(path: str) -> dict:
 
     issues = validate_canonical(config)
     if issues:
-        print(f"{path} is not valid:", file=sys.stderr)
+        print(
+            f"{path} is not valid. Fix the entries listed below, "
+            "then rerun the same command:",
+            file=sys.stderr,
+        )
         for issue in issues:
             print(f"  {issue}", file=sys.stderr)
         raise _ExitError(1)

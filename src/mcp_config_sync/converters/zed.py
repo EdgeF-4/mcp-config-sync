@@ -39,7 +39,10 @@ class ZedConverter(Converter):
             if server.get("env"):
                 entry["env"] = dict(server["env"])
             if server.get("cwd"):
-                warnings.append(f"{name}: Zed ignores 'cwd'; field dropped")
+                warnings.append(
+                    f"{name}: Zed ignores 'cwd'; field dropped. "
+                    "Run the command from its required directory or choose a target that keeps cwd"
+                )
             servers[name] = entry
 
         return ConversionResult({"context_servers": servers}, warnings)
@@ -50,7 +53,10 @@ class ZedConverter(Converter):
 
         for name, entry in client_config.get("context_servers", {}).items():
             if not isinstance(entry, dict):
-                warnings.append(f"{name}: entry is not an object; skipped")
+                warnings.append(
+                    f"{name}: entry is not an object; skipped. "
+                    "Replace it with an object containing 'command' or 'url', then retry"
+                )
                 continue
 
             command = entry.get("command")
@@ -69,10 +75,14 @@ class ZedConverter(Converter):
                 servers[name] = remote_from(entry["url"], HTTP, entry.get("headers"))
                 warnings.append(
                     f"{name}: remote transport not stated by the source; "
-                    f"assumed '{HTTP}'"
+                    f"assumed '{HTTP}'. Set type to 'http' or 'sse' in the "
+                    "canonical output before deploying"
                 )
             else:
-                warnings.append(f"{name}: entry has neither 'command' nor 'url'; skipped")
+                warnings.append(
+                    f"{name}: entry has neither 'command' nor 'url'; skipped. "
+                    "Add one of those fields to the source entry, then retry"
+                )
 
         return self._wrap(servers, warnings)
 

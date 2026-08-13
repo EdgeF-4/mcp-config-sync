@@ -32,6 +32,7 @@ def test_claude_desktop_imports_remote_entry_as_http_with_warning():
         "url": "https://mcp.example.com",
     }
     assert any("assumed" in w for w in result.warnings)
+    assert all("before deploying" in w for w in result.warnings)
 
 
 def test_claude_desktop_skips_unreadable_entry():
@@ -39,6 +40,7 @@ def test_claude_desktop_skips_unreadable_entry():
     result = ClaudeDesktopConverter().to_canonical(client)
     assert "broken" not in result.canonical["servers"]
     assert any("broken" in w for w in result.warnings)
+    assert all("then retry" in w for w in result.warnings)
 
 
 def test_vscode_imports_stdio_and_remote_with_types():
@@ -68,6 +70,7 @@ def test_vscode_warns_about_inputs():
     }
     result = VSCodeConverter().to_canonical(client)
     assert any("inputs" in w for w in result.warnings)
+    assert all("before deploying" in w for w in result.warnings)
 
 
 def test_vscode_round_trip_is_lossless():

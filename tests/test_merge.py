@@ -32,6 +32,7 @@ def test_merge_first_wins_keeps_earliest():
     result = merge([a, b], on_conflict="first")
     assert result.canonical["servers"]["fs"]["command"] == "npx"
     assert any("fs" in w for w in result.warnings)
+    assert all("Review" in w for w in result.warnings)
 
 
 def test_merge_last_wins_keeps_latest():
@@ -40,6 +41,7 @@ def test_merge_last_wins_keeps_latest():
     result = merge([a, b], on_conflict="last")
     assert result.canonical["servers"]["fs"]["command"] == "uvx"
     assert any("fs" in w for w in result.warnings)
+    assert all("Review" in w for w in result.warnings)
 
 
 def test_merge_reports_each_conflicting_name_once():

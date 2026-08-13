@@ -31,7 +31,10 @@ class WindsurfConverter(Converter):
                 if server.get("env"):
                     entry["env"] = dict(server["env"])
                 if server.get("cwd"):
-                    warnings.append(f"{name}: Windsurf ignores 'cwd'; field dropped")
+                    warnings.append(
+                        f"{name}: Windsurf ignores 'cwd'; field dropped. "
+                        "Run the command from its required directory or choose a target that keeps cwd"
+                    )
             else:
                 entry = {"serverUrl": server["url"]}
                 if server.get("headers"):

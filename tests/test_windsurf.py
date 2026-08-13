@@ -41,6 +41,7 @@ def test_cwd_is_dropped_with_warning():
     result = convert({"fs": {"type": "stdio", "command": "npx", "cwd": "/work"}})
     assert "cwd" not in result.config["mcpServers"]["fs"]
     assert any("cwd" in w for w in result.warnings)
+    assert all("choose a target" in w.lower() for w in result.warnings)
 
 
 def test_imports_server_url_as_remote():
@@ -51,6 +52,7 @@ def test_imports_server_url_as_remote():
         "url": "https://mcp.example.com/mcp",
     }
     assert any("assumed" in w for w in result.warnings)
+    assert all("before deploying" in w for w in result.warnings)
 
 
 def test_stdio_round_trip_is_lossless():
